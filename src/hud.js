@@ -1,7 +1,7 @@
 // Bastion — Clean Uncluttered Mobile HUD Controller
 
-import { STRUCTURES, PEONS } from "./config.js?v=20261223b";
-import { IAP_PRODUCTS } from "./monetization.js?v=20261223b";
+import { STRUCTURES, PEONS } from "./config.js?v=20261223c";
+import { IAP_PRODUCTS } from "./monetization.js?v=20261223c";
 
 export class HudController {
   constructor(engine, monetization, sfx) {
@@ -153,7 +153,7 @@ export class HudController {
             .map(
               (s) => `
             <button class="sheet-build-opt" data-build="${s.id}" ${this.engine.gold < s.cost ? "disabled" : ""} type="button">
-              <img src="assets/${s.cardSprite}.png?v=20261223b" alt="${s.name}" />
+              <img src="assets/${s.cardSprite}.png?v=20261223c" alt="${s.name}" />
               <span class="opt-name">${s.name}</span>
               <span class="opt-cost">${s.cost}g</span>
             </button>

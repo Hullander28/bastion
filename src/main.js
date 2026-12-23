@@ -1,10 +1,10 @@
 // Bastion — Entry Point
 
-import { loadAllSprites } from "./sprites.js?v=20261223b";
-import { BastionEngine } from "./engine.js?v=20261223b";
-import { HudController } from "./hud.js?v=20261223b";
-import { SoundFX } from "./audio.js?v=20261223b";
-import { MonetizationService } from "./monetization.js?v=20261223b";
+import { loadAllSprites } from "./sprites.js?v=20261223c";
+import { BastionEngine } from "./engine.js?v=20261223c";
+import { HudController } from "./hud.js?v=20261223c";
+import { SoundFX } from "./audio.js?v=20261223c";
+import { MonetizationService } from "./monetization.js?v=20261223c";
 
 async function boot() {
   const canvas = document.getElementById("game-canvas");

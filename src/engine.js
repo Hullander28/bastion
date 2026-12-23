@@ -1,7 +1,7 @@
 // Bastion — High-DPI 2.5D Canvas RTS Engine (60 FPS Mobile-First)
 
-import { WORLD, INITIAL_STATE, STRUCTURES, UNITS, BUILD_PADS, SPAWN_LANES, FIRE_VOLLEY, PREP, KEEP_DEFENSE, PEONS, GEM_VEINS, getWaveConfig } from "./config.js?v=20261223b";
-import { bakeTerrainCanvas, generateEnvironmentProps } from "./sprites.js?v=20261223b";
+import { WORLD, INITIAL_STATE, STRUCTURES, UNITS, BUILD_PADS, SPAWN_LANES, FIRE_VOLLEY, PREP, KEEP_DEFENSE, PEONS, GEM_VEINS, getWaveConfig } from "./config.js?v=20261223c";
+import { bakeTerrainCanvas, generateEnvironmentProps } from "./sprites.js?v=20261223c";
 
 let _uid = 1;
 const uid = () => _uid++;
@@ -374,14 +374,14 @@ export class BastionEngine {
         // so waves advance in a natural broad formation instead of single-file.
         const laneId = g.type === "orc_warboss" ? g.lane : ["west", "center", "east", "center", "west", "east"][(i + this.waveTotalOrcs) % 6];
         const lane = SPAWN_LANES.find((l) => l.id === laneId) || SPAWN_LANES[0];
-        const spread = laneId === "center" ? 380 : 220;
-        const sx = clamp(lane.x + (Math.random() - 0.5) * spread, 330, 1470);
+        const spread = laneId === "center" ? 300 : 130;
+        const sx = clamp(lane.x + (Math.random() - 0.5) * spread, 560, 1240);
         this.spawnQueue.push({
           t: baseDelay + i * g.interval,
           type: g.type,
           x: sx,
           y: lane.y + (Math.random() - 0.5) * 60,
-          laneBias: clamp(sx - 900 + (Math.random() - 0.5) * 80, -520, 520),
+          laneBias: clamp(sx - 900 + (Math.random() - 0.5) * 60, -330, 330),
           waveScale: 1 + (waveNum - 1) * 0.08,
         });
         this.waveTotalOrcs++;

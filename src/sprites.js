@@ -1,6 +1,6 @@
 // Bastion — Sculpted 2.5D Sprite Preloader & Sunlit Valley Terrain Baker
 
-import { WORLD, SPAWN_LANES } from "./config.js?v=20261223b";
+import { WORLD, SPAWN_LANES } from "./config.js?v=20261223c";
 
 const SPRITE_NAMES = [
   "keep",
@@ -48,7 +48,7 @@ export async function loadAllSprites() {
             resolve();
           };
           img.onerror = (e) => reject(new Error(`Failed to load sprite assets/${name}.png`));
-          img.src = `assets/${name}.png?v=20261223b`;
+          img.src = `assets/${name}.png?v=20261223c`;
         })
     )
   );
