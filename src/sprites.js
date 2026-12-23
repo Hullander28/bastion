@@ -1,6 +1,6 @@
 // Bastion — Sculpted 2.5D Sprite Preloader & Sunlit Valley Terrain Baker
 
-import { WORLD, SPAWN_LANES } from "./config.js?v=20261223a";
+import { WORLD, SPAWN_LANES } from "./config.js?v=20261223b";
 
 const SPRITE_NAMES = [
   "keep",
@@ -19,6 +19,8 @@ const SPRITE_NAMES = [
   "orc_banner",
   "pine_tree",
   "cliff_rock",
+  "gem_vein",
+  "unit_peon",
 ];
 
 // Deterministic PRNG for lush organic meadow details
@@ -46,7 +48,7 @@ export async function loadAllSprites() {
             resolve();
           };
           img.onerror = (e) => reject(new Error(`Failed to load sprite assets/${name}.png`));
-          img.src = `assets/${name}.png?v=20261223a`;
+          img.src = `assets/${name}.png?v=20261223b`;
         })
     )
   );
@@ -84,9 +86,9 @@ export function generateEnvironmentProps() {
   const treePts = [
     // Default portrait viewport perimeter trees (match the approved mockup's lush pine framing)
     [575, 860, 0.72], [635, 835, 0.62], [545, 1025, 0.66], [560, 1260, 0.68],
-    [535, 1525, 0.64], [555, 1790, 0.62], [540, 2040, 0.72], [615, 2120, 0.66],
+    [535, 1525, 0.64], [480, 1790, 0.62], [470, 2040, 0.72], [560, 2185, 0.66],
     [1225, 860, 0.72], [1165, 835, 0.62], [1255, 1025, 0.66], [1240, 1260, 0.68],
-    [1265, 1525, 0.64], [1245, 1790, 0.62], [1260, 2040, 0.72], [1185, 2120, 0.66],
+    [1265, 1525, 0.64], [1320, 1790, 0.62], [1330, 2040, 0.72], [1240, 2185, 0.66],
     // Expanded outer valley forest
     [290, 620, 0.78], [320, 960, 0.72], [280, 1330, 0.76], [305, 1720, 0.74], [350, 2080, 0.78],
     [1510, 620, 0.78], [1480, 960, 0.72], [1520, 1330, 0.76], [1495, 1720, 0.74], [1450, 2080, 0.78],
@@ -239,7 +241,7 @@ export function bakeTerrainCanvas() {
   ctx.stroke();
 
   // Draw crenellated 2.5D curved stone bastion wall around the courtyard (leaving a northern gate opening!)
-  const segments = 34;
+  const segments = 42;
   const wallBlocks = [];
   for (let i = 0; i < segments; i++) {
     const a = (i / segments) * Math.PI * 2;

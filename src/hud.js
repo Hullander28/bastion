@@ -1,7 +1,7 @@
 // Bastion — Clean Uncluttered Mobile HUD Controller
 
-import { STRUCTURES } from "./config.js?v=20261223a";
-import { IAP_PRODUCTS } from "./monetization.js?v=20261223a";
+import { STRUCTURES, PEONS } from "./config.js?v=20261223b";
+import { IAP_PRODUCTS } from "./monetization.js?v=20261223b";
 
 export class HudController {
   constructor(engine, monetization, sfx) {
@@ -106,6 +106,28 @@ export class HudController {
     }
   }
 
+  showKeepSheet() {
+    const e = this.engine;
+    const maxed = e.peons.length >= PEONS.max;
+    this.$padSheet.classList.remove("hidden");
+    this.$padSheet.innerHTML =
+      '<div class="sheet-head"><div>' +
+      '<div class="sheet-title">Castle Keep</div>' +
+      '<div class="sheet-sub">HP ' + Math.ceil(e.keepHp) + "/" + e.keepMaxHp + " &bull; Peons " + e.peons.length + "/" + PEONS.max + " &bull; Each gem deposit +" + PEONS.reward + "g</div>" +
+      '</div><button class="sheet-close" id="sheet-close" type="button">✕</button></div>' +
+      '<div class="sheet-actions">' +
+      (maxed
+        ? '<button class="sheet-btn gold" disabled type="button">MAX PEONS ' + PEONS.max + "/" + PEONS.max + "</button>"
+        : '<button class="sheet-btn primary" id="btn-train-peon" ' + (e.gold < PEONS.cost ? "disabled" : "") + ' type="button">Train Peon (' + PEONS.cost + "g)</button>") +
+      "</div>";
+    this.$padSheet.querySelector("#sheet-close").onclick = () => {
+      e.keepSelected = false;
+      this.showPadSheet(null);
+    };
+    const t = this.$padSheet.querySelector("#btn-train-peon");
+    if (t) t.onclick = () => e.trainPeon();
+  }
+
   showPadSheet(pad) {
     if (!pad) {
       this.$padSheet.classList.add("hidden");
@@ -115,8 +137,9 @@ export class HudController {
     this.$padSheet.classList.remove("hidden");
     if (!pad.structure) {
       // Empty pad: show eligible structures (Bastion Wall on choke-line wall pads, or 4 core buildings on tactical/citadel pads)
-      const options = Object.values(STRUCTURES).filter((s) => s.padTypes.includes(pad.type));
-      const padLabel = pad.type === "wall" ? "Choke-Line Wall Pad" : "Build Foundation";
+      const order = pad.type === "wall" ? ["wall", "archer", "barracks", "knight", "siege"] : ["barracks", "archer", "knight", "siege", "wall"];
+      const options = order.map((id) => STRUCTURES[id]).filter((s) => s.padTypes.includes(pad.type));
+      const padLabel = pad.type === "wall" ? "Defensive Wall Pad" : "Build Foundation";
       this.$padSheet.innerHTML = `
         <div class="sheet-head">
           <div>
@@ -130,7 +153,7 @@ export class HudController {
             .map(
               (s) => `
             <button class="sheet-build-opt" data-build="${s.id}" ${this.engine.gold < s.cost ? "disabled" : ""} type="button">
-              <img src="assets/${s.cardSprite}.png?v=20261223a" alt="${s.name}" />
+              <img src="assets/${s.cardSprite}.png?v=20261223b" alt="${s.name}" />
               <span class="opt-name">${s.name}</span>
               <span class="opt-cost">${s.cost}g</span>
             </button>
@@ -157,6 +180,15 @@ export class HudController {
     const needsRepair = st.hp < st.maxHp;
     const repairCost = needsRepair ? Math.max(15, Math.round(((st.maxHp - st.hp) / st.maxHp) * 50)) : 0;
     const stars = "★".repeat(st.level) + "☆".repeat(3 - st.level);
+    let gains = "";
+    if (!isMax) {
+      const i = st.level - 1;
+      const parts = ["HP " + cfg.maxHp[i] + " → " + cfg.maxHp[i + 1]];
+      if (cfg.damage) parts.push("DMG " + cfg.damage[i] + " → " + cfg.damage[i + 1]);
+      if (cfg.maxSquad) parts.push("Units " + cfg.maxSquad[i] + " → " + cfg.maxSquad[i + 1]);
+      if (cfg.thorns) parts.push("Spikes " + cfg.thorns[i] + " → " + cfg.thorns[i + 1]);
+      gains = '<div class="sheet-gains">Lv.' + (st.level + 1) + ": " + parts.join(" • ") + "</div>";
+    }
 
     this.$padSheet.innerHTML = `
       <div class="sheet-head">
@@ -166,6 +198,7 @@ export class HudController {
         </div>
         <button class="sheet-close" id="sheet-close" type="button">✕</button>
       </div>
+      ${gains}
       <div class="sheet-actions">
         ${
           isMax

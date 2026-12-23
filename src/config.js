@@ -7,20 +7,36 @@ export const WORLD = {
   keepY: 1870,
   citadelCx: 900,
   citadelCy: 1900,
-  citadelRx: 315,
-  citadelRy: 175,
+  citadelRx: 400,
+  citadelRy: 215,
   // Default portrait camera frames the Citadel at bottom, open sunlit meadow in middle, Orc banners at top
-  defaultCam: { x: 900, y: 1520, zoom: 0.56 },
+  defaultCam: { x: 900, y: 1530, zoom: 0.47 },
   minZoom: 0.36,
   maxZoom: 1.35,
 };
 
 export const INITIAL_STATE = {
-  gold: 420,
+  gold: 260,
   gems: 35,
   keepMaxHp: 1200,
   wave: 1,
 };
+
+// Seconds of prep time before Wave 1 (castle-only start) and between later waves
+export const PREP = { firstWave: 8, betweenWaves: 5 };
+
+// The central Keep's own light defensive arrows (protects a lone castle while building)
+export const KEEP_DEFENSE = { range: 440, damage: 22, fireRate: 1.05 };
+
+// Peon gem-mining economy: peons walk from the Keep to a gem vein, mine, and carry gems home for coins
+export const PEONS = { start: 3, max: 6, cost: 75, reward: 15, mineTime: 2.5, speed: 64 };
+
+// 3 glowing gem veins near the flanks (and south) of the castle courtyard, clear of build pads
+export const GEM_VEINS = [
+  { id: "g1", x: 455, y: 1880 },
+  { id: "g2", x: 1345, y: 1880 },
+  { id: "g3", x: 900, y: 2215 },
+];
 
 export const FIRE_VOLLEY = {
   cooldown: 14,
@@ -44,7 +60,7 @@ export const STRUCTURES = {
     spawnInterval: [6.5, 5.4, 4.4],
     maxSquad: [3, 4, 5],
     desc: "Trains armored Footmen to hold the frontline.",
-    padTypes: ["tactical", "citadel"],
+    padTypes: ["tactical", "citadel", "wall"],
     drawScale: 0.72,
   },
   archer: {
@@ -63,7 +79,7 @@ export const STRUCTURES = {
     spawnInterval: [9.0, 7.5, 6.2],
     maxSquad: [2, 3, 4],
     desc: "Fires rapid arrows and deploys skirmish Archers.",
-    padTypes: ["tactical", "citadel"],
+    padTypes: ["tactical", "citadel", "wall"],
     drawScale: 0.76,
   },
   knight: {
@@ -79,7 +95,7 @@ export const STRUCTURES = {
     spawnInterval: [8.8, 7.4, 6.0],
     maxSquad: [2, 3, 4],
     desc: "Deploys Heavy Knights with high armor & cleave.",
-    padTypes: ["tactical", "citadel"],
+    padTypes: ["tactical", "citadel", "wall"],
     drawScale: 0.74,
   },
   siege: {
@@ -96,7 +112,7 @@ export const STRUCTURES = {
     splash: [88, 105, 125],
     fireRate: [2.7, 2.3, 1.9],
     desc: "Lobs fiery boulders that crush grouped Orcs.",
-    padTypes: ["tactical", "citadel"],
+    padTypes: ["tactical", "citadel", "wall"],
     drawScale: 0.66,
   },
   wall: {
@@ -110,7 +126,7 @@ export const STRUCTURES = {
     maxHp: [650, 1050, 1600],
     thorns: [6, 14, 24],
     desc: "Fortified choke-line barricade that halts Orc rushes.",
-    padTypes: ["wall"],
+    padTypes: ["wall", "tactical", "citadel"],
     drawScale: 0.74,
   },
 };
@@ -206,30 +222,31 @@ export const UNITS = {
   },
 };
 
-// 17 Build Pads spread across the expanded valley (Citadel courtyard + flanking ridges + choke-line walls)
+// 17 Build Pads spread generously across the expanded valley (Citadel courtyard + flanking ridges + choke-line walls).
+// The game starts with ONLY the central Keep — no pre-built structures.
 export const BUILD_PADS = [
-  // Inner Citadel courtyard (visible in default portrait frame — matches mockup!)
-  { id: "c1", x: 705, y: 1890, type: "citadel", starter: "barracks" },
-  { id: "c2", x: 1095, y: 1885, type: "citadel", starter: "archer" },
-  { id: "c3", x: 795, y: 1995, type: "citadel", starter: null },
-  { id: "c4", x: 1005, y: 1995, type: "citadel", starter: null },
+  // Inner Citadel courtyard (spread wide around the Keep)
+  { id: "c1", x: 625, y: 1885, type: "citadel", starter: null },
+  { id: "c2", x: 1175, y: 1885, type: "citadel", starter: null },
+  { id: "c3", x: 745, y: 2040, type: "citadel", starter: null },
+  { id: "c4", x: 1055, y: 2040, type: "citadel", starter: null },
 
-  // Forward valley tactical pads (pan up or zoom out slightly to stretch out!)
-  { id: "t1", x: 640, y: 1660, type: "tactical", starter: null },
-  { id: "t2", x: 1160, y: 1660, type: "tactical", starter: null },
-  { id: "t3", x: 500, y: 1470, type: "tactical", starter: null },
-  { id: "t4", x: 1300, y: 1470, type: "tactical", starter: null },
-  { id: "t5", x: 455, y: 1215, type: "tactical", starter: null },
-  { id: "t6", x: 1345, y: 1215, type: "tactical", starter: null },
-  { id: "t7", x: 610, y: 1270, type: "tactical", starter: null },
-  { id: "t8", x: 1190, y: 1270, type: "tactical", starter: null },
+  // Forward valley tactical pads
+  { id: "t1", x: 560, y: 1620, type: "tactical", starter: null },
+  { id: "t2", x: 1240, y: 1620, type: "tactical", starter: null },
+  { id: "t3", x: 420, y: 1430, type: "tactical", starter: null },
+  { id: "t4", x: 1380, y: 1430, type: "tactical", starter: null },
+  { id: "t5", x: 430, y: 1160, type: "tactical", starter: null },
+  { id: "t6", x: 1370, y: 1160, type: "tactical", starter: null },
+  { id: "t7", x: 640, y: 1190, type: "tactical", starter: null },
+  { id: "t8", x: 1160, y: 1190, type: "tactical", starter: null },
 
   // Choke-line Defensive Wall pads (5 pads spanning the center & flanking passes)
-  { id: "w1", x: 900, y: 1585, type: "wall", starter: null },
-  { id: "w2", x: 660, y: 1485, type: "wall", starter: null },
-  { id: "w3", x: 1140, y: 1485, type: "wall", starter: null },
-  { id: "w4", x: 420, y: 1690, type: "wall", starter: null },
-  { id: "w5", x: 1380, y: 1690, type: "wall", starter: null },
+  { id: "w1", x: 900, y: 1560, type: "wall", starter: null },
+  { id: "w2", x: 720, y: 1400, type: "wall", starter: null },
+  { id: "w3", x: 1080, y: 1400, type: "wall", starter: null },
+  { id: "w4", x: 380, y: 1700, type: "wall", starter: null },
+  { id: "w5", x: 1420, y: 1700, type: "wall", starter: null },
 ];
 
 // Orc approach spawn gates (center valley + upper west & east passes)
@@ -239,10 +256,11 @@ export const SPAWN_LANES = [
   { id: "east",   x: 1330, y: 740, banners: [{ x: 1400, y: 820 }] },
 ];
 
+// Gentle early waves so a castle-only start is fair; escalating afterwards.
 // 10 handcrafted escalating waves (Wave 5: Warboss Grimjaw, Wave 10: Grand Warboss Ironfang)
 export const WAVES = [
-  { wave: 1,  reward: 85,  groups: [{ type: "orc_grunt", count: 5, interval: 1.4, lane: "center" }] },
-  { wave: 2,  reward: 105, groups: [{ type: "orc_grunt", count: 8, interval: 1.15, lane: "center" }] },
+  { wave: 1,  reward: 85,  groups: [{ type: "orc_grunt", count: 4, interval: 2.0, lane: "center" }] },
+  { wave: 2,  reward: 105, groups: [{ type: "orc_grunt", count: 6, interval: 1.5, lane: "center" }] },
   { wave: 3,  reward: 125, groups: [{ type: "orc_grunt", count: 8, interval: 1.0, lane: "center" }, { type: "orc_brute", count: 2, interval: 2.2, lane: "center", delay: 3 }] },
   { wave: 4,  reward: 150, groups: [{ type: "orc_grunt", count: 6, interval: 0.95, lane: "west" }, { type: "orc_grunt", count: 6, interval: 0.95, lane: "east" }, { type: "orc_brute", count: 3, interval: 1.9, lane: "center", delay: 2 }] },
   { wave: 5,  reward: 240, bossName: "Warboss Grimjaw", groups: [{ type: "orc_grunt", count: 9, interval: 0.85, lane: "center" }, { type: "orc_brute", count: 2, interval: 2.0, lane: "center", delay: 2 }, { type: "orc_warboss", count: 1, interval: 1, lane: "center", delay: 3.5 }] },

@@ -1,10 +1,10 @@
 // Bastion — Entry Point
 
-import { loadAllSprites } from "./sprites.js?v=20261223a";
-import { BastionEngine } from "./engine.js?v=20261223a";
-import { HudController } from "./hud.js?v=20261223a";
-import { SoundFX } from "./audio.js?v=20261223a";
-import { MonetizationService } from "./monetization.js?v=20261223a";
+import { loadAllSprites } from "./sprites.js?v=20261223b";
+import { BastionEngine } from "./engine.js?v=20261223b";
+import { HudController } from "./hud.js?v=20261223b";
+import { SoundFX } from "./audio.js?v=20261223b";
+import { MonetizationService } from "./monetization.js?v=20261223b";
 
 async function boot() {
   const canvas = document.getElementById("game-canvas");
@@ -15,7 +15,7 @@ async function boot() {
   let hud = null;
   const engine = new BastionEngine(canvas, sprites, sfx, {
     onHudUpdate: (state) => hud?.update(state),
-    onSelectionChange: (pad) => hud?.showPadSheet(pad),
+    onSelectionChange: (pad) => (pad && pad.keep ? hud?.showKeepSheet() : hud?.showPadSheet(pad)),
     onWaveClear: (waveNum, reward) => hud?.showWaveClear(waveNum, reward),
     onDefeat: (waveNum) => hud?.openDefeatModal(waveNum),
   });
@@ -38,6 +38,9 @@ async function boot() {
       keepHp: engine.keepHp,
       units: engine.units.length,
       structures: engine.pads.filter((p) => p.structure).length,
+      peons: engine.peons.length,
+      peonStates: engine.peons.map((p) => p.state),
+      deposits: engine.peonDeposits,
       damageNums: engine.damageNums.length,
       cam: { ...engine.cam },
     }),
