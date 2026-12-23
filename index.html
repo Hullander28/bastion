@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#162138" />
+    <title>Bastion</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232362d1'/><text x='16' y='22' text-anchor='middle' font-size='18' fill='%23ffe26b'>★</text></svg>" />
+    <link rel="stylesheet" href="style.css?v=20261223a" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- TOP BAR ONLY: Sleek uncluttered bar matching approved mockup -->
+      <header id="top-bar" aria-label="Battle HUD">
+        <div class="hud-pill meter-pill" title="Wave Progress">
+          <div class="meter-track">
+            <div id="meter-orc" class="meter-orc" style="width: 45%"></div>
+            <div id="meter-human" class="meter-human" style="width: 55%"></div>
+          </div>
+        </div>
+
+        <button id="wave-pill" class="hud-pill wave-pill" type="button" aria-label="Wave & Pause">
+          <span class="star-badge" aria-hidden="true">★</span>
+          <span id="wave-label">WAVE 1</span>
+        </button>
+
+        <div class="currency-group">
+          <div class="hud-pill coin-pill" title="Gold">
+            <span class="coin-icon" aria-hidden="true"></span>
+            <span id="gold-val">420</span>
+          </div>
+          <button id="gem-pill" class="hud-pill gem-pill" type="button" title="Royal Store & Gems">
+            <span class="gem-icon" aria-hidden="true"></span>
+            <span id="gem-val">35</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- BRIEF BETWEEN-WAVE TOAST (hidden during combat) -->
+      <div id="wave-toast" class="wave-toast hidden" role="status">
+        <span id="wave-toast-text">Wave Cleared! +85 Gold</span>
+        <button id="btn-double-gold" class="toast-ad-btn" type="button">2× Gold (Ad)</button>
+      </div>
+
+      <!-- COMPACT TAP-ON-PAD SHEET (hidden until a pad or building is tapped) -->
+      <section id="pad-sheet" class="pad-sheet hidden" aria-label="Structure Controls"></section>
+
+      <!-- BOTTOM BAR ONLY: 4 glossy rounded build cards + Fire Volley button -->
+      <footer id="bottom-bar" aria-label="Build & Abilities">
+        <div id="card-row" class="card-row">
+          <button class="unit-card" data-type="barracks" type="button">
+            <span class="card-cost">90</span>
+            <div class="card-art"><img src="assets/barracks.png?v=20261223a" alt="Barracks" /></div>
+            <div class="card-label">BARRACKS</div>
+          </button>
+          <button class="unit-card" data-type="archer" type="button">
+            <span class="card-cost">100</span>
+            <div class="card-art"><img src="assets/unit_archer.png?v=20261223a" alt="Archers" /></div>
+            <div class="card-label">ARCHERS</div>
+          </button>
+          <button class="unit-card" data-type="knight" type="button">
+            <span class="card-cost">150</span>
+            <div class="card-art"><img src="assets/unit_knight.png?v=20261223a" alt="Knights" /></div>
+            <div class="card-label">KNIGHTS</div>
+          </button>
+          <button class="unit-card" data-type="siege" type="button">
+            <span class="card-cost">170</span>
+            <div class="card-art"><img src="assets/siege_tower.png?v=20261223a" alt="Siege" /></div>
+            <div class="card-label">SIEGE</div>
+          </button>
+        </div>
+
+        <button id="fire-volley-btn" class="fire-btn" type="button" aria-label="Fire Volley">
+          <svg class="fire-ring" viewBox="0 0 64 64" aria-hidden="true">
+            <circle class="ring-bg" cx="32" cy="32" r="28"></circle>
+            <circle id="fire-ring-fg" class="ring-fg" cx="32" cy="32" r="28"></circle>
+          </svg>
+          <svg class="flame-svg" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M33 8c2 10-8 14-8 24 0 5 4 9 9 9 6 0 10-5 10-12 0-5-2-9-5-13 8 6 13 15 13 24 0 11-9 20-20 20S12 51 12 40c0-11 8-22 21-32z" fill="url(#flameGrad)" stroke="#5b1b04" stroke-width="2.5" stroke-linejoin="round"/>
+            <path d="M32 30c-5 4-8 9-8 14 0 5 4 9 8 9s8-4 8-9c0-5-3-10-8-14z" fill="#fff39b"/>
+            <defs>
+              <linearGradient id="flameGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ffe066"/>
+                <stop offset="55%" stop-color="#ff8c1a"/>
+                <stop offset="100%" stop-color="#d9380c"/>
+              </linearGradient>
+            </defs>
+          </svg>
+          <span id="fire-cd-text" class="fire-cd-text hidden"></span>
+        </button>
+      </footer>
+
+      <!-- MODAL OVERLAY (Store / Pause / Defeat / Rewarded Ad Preview — hidden during combat) -->
+      <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+        <div id="modal-card" class="modal-card"></div>
+      </div>
+    </div>
+
+    <script type="module" src="src/main.js?v=20261223a"></script>
+  </body>
+</html>
