@@ -1,6 +1,6 @@
 // Bastion — Sculpted 2.5D Sprite Preloader & Sunlit Valley Terrain Baker
 
-import { WORLD, SPAWN_LANES } from "./config.js?v=20261223d";
+import { WORLD, SPAWN_LANES } from "./config.js?v=20261224b";
 
 const SPRITE_NAMES = [
   "keep",
@@ -21,6 +21,11 @@ const SPRITE_NAMES = [
   "cliff_rock",
   "gem_vein",
   "unit_peon",
+  "unit_hero",
+  "gem_vein_rich",
+  "unit_orc_raider",
+  "unit_orc_shield",
+  "unit_orc_shaman",
 ];
 
 // Deterministic PRNG for lush organic meadow details
@@ -48,7 +53,7 @@ export async function loadAllSprites() {
             resolve();
           };
           img.onerror = (e) => reject(new Error(`Failed to load sprite assets/${name}.png`));
-          img.src = `assets/${name}.png?v=20261223d`;
+          img.src = `assets/${name}.png?v=20261224b`;
         })
     )
   );

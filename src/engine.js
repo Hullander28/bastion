@@ -1,7 +1,7 @@
-// Bastion — High-DPI 2.5D Canvas RTS Engine (60 FPS Mobile-First)
+// Bastion — High-DPI 2.5D Canvas RTS Engine (Hero Commander, Royal Decree Perks, Contested Veins, Counter-Waves & Juice)
 
-import { WORLD, INITIAL_STATE, STRUCTURES, UNITS, BUILD_PADS, SPAWN_LANES, FIRE_VOLLEY, PREP, KEEP_DEFENSE, PEONS, GEM_VEINS, getWaveConfig } from "./config.js?v=20261223d";
-import { bakeTerrainCanvas, generateEnvironmentProps } from "./sprites.js?v=20261223d";
+import { WORLD, INITIAL_STATE, STRUCTURES, UNITS, BUILD_PADS, SPAWN_LANES, FIRE_VOLLEY, PREP, KEEP_DEFENSE, HERO, PEONS, GEM_VEINS, PERKS, getWaveConfig } from "./config.js?v=20261224b";
+import { bakeTerrainCanvas, generateEnvironmentProps } from "./sprites.js?v=20261224b";
 
 let _uid = 1;
 const uid = () => _uid++;
@@ -19,7 +19,6 @@ export class BastionEngine {
     this.terrain = bakeTerrainCanvas();
     this.envProps = generateEnvironmentProps();
 
-    // Camera state (world coords at viewport center + zoom)
     this.cam = {
       x: WORLD.defaultCam.x,
       y: WORLD.defaultCam.y,
@@ -28,12 +27,10 @@ export class BastionEngine {
       vy: 0,
     };
 
-    // Viewport CSS dimensions & DPR
     this.viewW = 390;
     this.viewH = 844;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    // Input & interaction state
     this.pointers = new Map();
     this.pinchDist = 0;
     this.pinchMid = null;
@@ -41,13 +38,12 @@ export class BastionEngine {
     this.lastPan = null;
     this.hoverWorld = null;
 
-    // UI selection modes
-    this.buildCardType = null; // e.g. "barracks" when a bottom card is selected
-    this.selectedPadId = null; // pad id when inspecting/building on a pad
+    this.buildCardType = null;
+    this.selectedPadId = null;
+    this.keepSelected = false;
     this.fireAimMode = false;
     this.rallyModePadId = null;
 
-    // Performance / FPS tracking
     this.fps = 60;
     this._fpsFrames = 0;
     this._fpsLast = performance.now();
@@ -69,13 +65,8 @@ export class BastionEngine {
     this.wave = 1;
     this.waveActive = false;
     this.waveCountdown = PREP.firstWave;
+    this.pendingDecree = false;
     this.keepAttackCd = 0.8;
-    this.coinPops = [];
-    this.keepSelected = false;
-    this.peonDeposits = 0;
-    this.veins = GEM_VEINS.map((v) => ({ ...v }));
-    this.peons = [];
-    for (let i = 0; i < PEONS.start; i++) this._spawnPeon(i);
     this.waveTotalOrcs = 0;
     this.waveKilledOrcs = 0;
     this.spawnQueue = [];
@@ -85,46 +76,190 @@ export class BastionEngine {
     this.fireAimMode = false;
     this.buildCardType = null;
     this.selectedPadId = null;
+    this.keepSelected = false;
     this.rallyModePadId = null;
+
+    // Roguelite stackable perks (perkId -> stack count)
+    this.perks = {};
+
+    // Micro screen-shake
+    this.shakeMag = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
 
     this.units = [];
     this.projectiles = [];
     this.particles = [];
     this.damageNums = [];
+    this.coinPops = [];
     this.volleyRain = [];
+    this.rings = [];
+    this.slashArcs = [];
 
-    // Initialize build pads & starter structures
-    this.pads = BUILD_PADS.map((p) => ({
-      ...p,
-      structure: null,
-    }));
+    // Build pads (castle-only start)
+    this.pads = BUILD_PADS.map((p) => ({ ...p, structure: null }));
 
-    for (const pad of this.pads) {
-      if (pad.starter) {
-        this._placeStructureOnPad(pad, pad.starter, 1, true);
-      }
-    }
+    // Gem veins (3 safe courtyard + 2 contested rich midfield veins)
+    this.veins = GEM_VEINS.map((v) => ({ ...v }));
+    this.peonDeposits = 0;
+    this.richDeposits = 0;
+    this.peonRetreats = 0;
+    this.peons = [];
+    for (let i = 0; i < PEONS.start; i++) this._spawnPeon(i);
 
-    // Castle-only start: no pre-spawned squads — the player builds their own defenses.
+    // Controllable Paladin Hero Commander
+    this.hero = this._createHero();
+
     this.resetCamera();
     this._notifyHUD();
   }
 
-  _spawnPeon(i = this.peons.length) {
-    const vein = this.veins[i % this.veins.length];
-    this.peons.push({
+  _createHero() {
+    const hStack = this.perkCount("heroic_cleave");
+    const maxHp = Math.round(HERO.hp * (1 + hStack * 0.25));
+    return {
       id: uid(),
-      x: WORLD.keepX + (i - 1) * 26,
+      x: WORLD.keepX,
+      y: WORLD.keepY - 98,
+      hp: maxHp,
+      maxHp,
+      damage: Math.round(HERO.damage * (1 + hStack * 0.45)),
+      attackCd: 0,
+      warCryCd: 3.0,
+      outOfCombatT: 0,
+      moveTarget: null,
+      facing: 1,
+      walkPhase: 0,
+      lunge: 0,
+      hitFlash: 0,
+      dead: false,
+      respawnT: 0,
+      buffT: 0,
+    };
+  }
+
+  perkCount(id) {
+    return this.perks[id] || 0;
+  }
+
+  addShake(amount) {
+    this.shakeMag = Math.min(13, Math.max(this.shakeMag, amount));
+  }
+
+  addRing(x, y, maxR, color, dur = 0.45, lineWidth = 4) {
+    this.rings.push({ x, y, maxR, color, life: 0, dur, lineWidth });
+  }
+
+  // --- Royal Decree (Pick 1 of 3 Perks between waves) ---
+  rollDecreeChoices() {
+    const pool = [...PERKS];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, 3);
+  }
+
+  applyPerk(perkId) {
+    const perk = PERKS.find((p) => p.id === perkId);
+    if (!perk) return false;
+    this.perks[perkId] = (this.perks[perkId] || 0) + 1;
+
+    if (perkId === "heroic_cleave" && this.hero) {
+      const hStack = this.perkCount("heroic_cleave");
+      const newMax = Math.round(HERO.hp * (1 + hStack * 0.25));
+      const gain = newMax - this.hero.maxHp;
+      this.hero.maxHp = newMax;
+      if (!this.hero.dead) this.hero.hp = Math.min(newMax, this.hero.hp + Math.max(gain, 120));
+      this.hero.damage = Math.round(HERO.damage * (1 + hStack * 0.45));
+      this.addRing(this.hero.x, this.hero.y, 120, "#ffe46b", 0.5, 5);
+    } else if (perkId === "royal_restoration") {
+      this.keepMaxHp += 200;
+      this.keepHp = Math.min(this.keepMaxHp, this.keepHp + 300);
+      for (const pad of this.pads) {
+        if (pad.structure) {
+          pad.structure.hp = Math.min(pad.structure.maxHp, pad.structure.hp + Math.round(pad.structure.maxHp * 0.5));
+        }
+      }
+      this.addRing(WORLD.keepX, WORLD.keepY, 180, "#7dffb3", 0.6, 5);
+    }
+
+    this._spawnBurst(WORLD.keepX, WORLD.keepY - 60, "#ffe46b", 18, 110);
+    this.sfx?.perk?.();
+    this.pendingDecree = false;
+    this.paused = false;
+    this._notifyHUD();
+    return true;
+  }
+
+  // --- Call Wave Early (instant bonus coins!) ---
+  getEarlyWaveBonus() {
+    if (this.waveActive || this.pendingDecree || this.waveCountdown <= 0.4) return 0;
+    return Math.max(10, Math.round(this.waveCountdown * 6));
+  }
+
+  callWaveEarly() {
+    const bonus = this.getEarlyWaveBonus();
+    if (bonus <= 0) return 0;
+    this.gold += bonus;
+    this._spawnCoinPop(WORLD.keepX, WORLD.keepY - 155, bonus);
+    this.sfx?.coin?.();
+    this.startWave(this.wave);
+    return bonus;
+  }
+
+  // --- Peons & Contested Midfield Gem Veins ---
+  _isVeinSafe(v) {
+    if (!v.rich) return true;
+    const orcNear = this.units.some((u) => u.team === "orc" && !u.dead && dist(u.x, u.y, v.x, v.y) < 220);
+    if (!orcNear) return true;
+    // Safe if a friendly structure or the Hero is guarding nearby
+    const structGuard = this.pads.some((p) => p.structure && dist(p.x, p.y, v.x, v.y) < 240);
+    const heroGuard = this.hero && !this.hero.dead && dist(this.hero.x, this.hero.y, v.x, v.y) < 220;
+    return structGuard || heroGuard;
+  }
+
+  _pickVeinForPeon(peon) {
+    // Prefer a safe Rich Midfield Vein (3x coins!) if not overcrowded, otherwise starter veins
+    const richSafe = this.veins.filter((v) => v.rich && this._isVeinSafe(v));
+    if (richSafe.length > 0) {
+      // Spread peons evenly across safe rich veins (up to 2 per rich vein)
+      richSafe.sort((a, b) => {
+        const ca = this.peons.filter((p) => p.id !== peon.id && p.veinId === a.id).length;
+        const cb = this.peons.filter((p) => p.id !== peon.id && p.veinId === b.id).length;
+        return ca - cb;
+      });
+      const assigned = this.peons.filter((p) => p.id !== peon.id && p.veinId === richSafe[0].id).length;
+      if (assigned < 2) return richSafe[0];
+    }
+    const safeVeins = this.veins.filter((v) => !v.rich);
+    return safeVeins[peon.slot % safeVeins.length] || this.veins[0];
+  }
+
+  _spawnPeon(i = this.peons.length) {
+    const p = {
+      id: uid(),
+      x: WORLD.keepX + ((i % 3) - 1) * 26,
       y: WORLD.keepY + 30,
-      veinId: vein.id,
+      veinId: this.veins[i % 3].id,
       state: "toVein",
       mineT: 0,
       walkPhase: Math.random() * 6,
       facing: 1,
       sparkleT: 0,
       carrying: false,
+      carryingRich: false,
+      carryingAmount: PEONS.reward,
+      fleeing: false,
+      alertT: 0,
       slot: i,
-    });
+    };
+    // Let 1 starter peon immediately eye a rich midfield vein when safe, others take starter veins
+    if (i === 0) {
+      const r1 = this.veins.find((v) => v.rich);
+      if (r1 && this._isVeinSafe(r1)) p.veinId = r1.id;
+    }
+    this.peons.push(p);
   }
 
   trainPeon() {
@@ -138,25 +273,56 @@ export class BastionEngine {
     return true;
   }
 
+  rallyPeonToVein(vein) {
+    // Pick the nearest idle/starter peon and assign it to the tapped rich vein
+    const candidates = this.peons.filter((p) => !p.fleeing);
+    if (candidates.length === 0) return false;
+    candidates.sort((a, b) => dist(a.x, a.y, vein.x, vein.y) - dist(b.x, b.y, vein.x, vein.y));
+    const p = candidates[0];
+    p.veinId = vein.id;
+    if (!p.carrying) p.state = "toVein";
+    this.addRing(vein.x, vein.y - 10, 72, "#ffdf6b", 0.45, 3.5);
+    this.sfx?.coin?.();
+    return true;
+  }
+
   _updatePeons(dt) {
     const dropX = WORLD.keepX;
     const dropY = WORLD.keepY + 34;
     for (const p of this.peons) {
+      if (p.alertT > 0) p.alertT = Math.max(0, p.alertT - dt);
       const vein = this.veins.find((v) => v.id === p.veinId) || this.veins[0];
+
+      // Danger check in midfield: if an orc approaches within 150 units, flee back to Keep!
+      if (!p.fleeing && p.y < 1660) {
+        const threat = this.units.some((u) => u.team === "orc" && !u.dead && dist(u.x, u.y, p.x, p.y) < 150);
+        if (threat) {
+          p.fleeing = true;
+          p.alertT = 1.6;
+          p.state = "toKeep";
+          this.peonRetreats++;
+        }
+      }
+
       if (p.state === "mining") {
         p.mineT += dt;
         p.sparkleT -= dt;
         if (p.sparkleT <= 0) {
-          p.sparkleT = 0.32;
-          this._spawnBurst(vein.x + (Math.random() - 0.5) * 30, vein.y - 40, Math.random() > 0.5 ? "#c98cff" : "#ffd86a", 2, 40);
+          p.sparkleT = 0.28;
+          const col = vein.rich ? (Math.random() > 0.4 ? "#ffcf4a" : "#ff5e6c") : (Math.random() > 0.5 ? "#c98cff" : "#ffd86a");
+          this._spawnBurst(vein.x + (Math.random() - 0.5) * 32, vein.y - 42, col, 2, 44);
         }
-        p.walkPhase += dt * 9;
+        p.walkPhase += dt * 9.5;
         if (p.mineT >= PEONS.mineTime) {
           p.state = "toKeep";
           p.carrying = true;
+          p.carryingRich = !!vein.rich;
+          const haulMult = 1 + this.perkCount("double_haul");
+          p.carryingAmount = (vein.reward || PEONS.reward) * haulMult;
         }
         continue;
       }
+
       let tx, ty;
       if (p.state === "toVein") {
         const side = vein.x < WORLD.keepX ? 1 : vein.x > WORLD.keepX ? -1 : (p.slot % 2 ? 1 : -1);
@@ -166,54 +332,184 @@ export class BastionEngine {
         tx = dropX + ((p.slot % 3) - 1) * 24;
         ty = dropY;
       }
+
+      const speed = p.fleeing ? PEONS.speed * 1.48 : PEONS.speed;
       const d = dist(p.x, p.y, tx, ty);
       if (d > 6) {
         p.facing = tx >= p.x ? 1 : -1;
-        const step = Math.min(d, PEONS.speed * dt);
+        const step = Math.min(d, speed * dt);
         p.x += ((tx - p.x) / d) * step;
         p.y += ((ty - p.y) / d) * step;
-        p.walkPhase += dt * 10;
+        p.walkPhase += dt * (p.fleeing ? 14 : 10);
       } else if (p.state === "toVein") {
         p.state = "mining";
         p.mineT = 0;
         p.facing = vein.x >= p.x ? 1 : -1;
       } else {
-        // Deposit gem for coins
+        // Reached the Keep! Deposit gem if carrying
+        if (p.carrying) {
+          this.gold += p.carryingAmount;
+          this.peonDeposits++;
+          if (p.carryingRich) this.richDeposits++;
+          this._spawnCoinPop(WORLD.keepX - 8, WORLD.keepY - 150, p.carryingAmount);
+          this.sfx?.coin?.();
+          this._notifyHUD();
+        }
         p.carrying = false;
+        p.carryingRich = false;
+        p.fleeing = false;
+        const nextVein = this._pickVeinForPeon(p);
+        p.veinId = nextVein.id;
         p.state = "toVein";
-        this.gold += PEONS.reward;
-        this.peonDeposits++;
-        this._spawnCoinPop(WORLD.keepX - 10, WORLD.keepY - 150, PEONS.reward);
-        this.sfx?.coin?.();
-        this._notifyHUD();
       }
+    }
+  }
+
+  // --- Controllable Paladin Hero Update ---
+  commandHeroMove(wx, wy) {
+    if (!this.hero || this.hero.dead) return false;
+    const tx = clamp(wx, 310, 1490);
+    const ty = clamp(wy, 860, 2140);
+    this.hero.moveTarget = { x: tx, y: ty };
+    this.addRing(tx, ty, 52, "#ffe575", 0.42, 3.5);
+    return true;
+  }
+
+  _updateHero(dt) {
+    const h = this.hero;
+    if (!h) return;
+
+    if (h.dead) {
+      h.respawnT -= dt;
+      if (h.respawnT <= 0) {
+        h.dead = false;
+        h.hp = h.maxHp;
+        h.x = WORLD.keepX;
+        h.y = WORLD.keepY - 98;
+        h.moveTarget = null;
+        this.addRing(h.x, h.y, 110, "#ffe46b", 0.55, 5);
+        this._spawnBurst(h.x, h.y - 24, "#ffe46b", 16, 95);
+        this.sfx?.warCry?.();
+      }
+      return;
+    }
+
+    if (h.hitFlash > 0) h.hitFlash = Math.max(0, h.hitFlash - dt * 6);
+    if (h.lunge > 0) h.lunge = Math.max(0, h.lunge - dt * 5);
+    if (h.attackCd > 0) h.attackCd -= dt;
+    if (h.warCryCd > 0) h.warCryCd -= dt;
+    if (h.buffT > 0) h.buffT = Math.max(0, h.buffT - dt);
+    h.outOfCombatT += dt;
+
+    // Out-of-combat regeneration
+    if (h.outOfCombatT >= HERO.outOfCombatDelay && h.hp < h.maxHp) {
+      h.hp = Math.min(h.maxHp, h.hp + HERO.regenPerSec * dt);
+    }
+
+    // Move toward player-tapped waypoint first
+    if (h.moveTarget) {
+      const d = dist(h.x, h.y, h.moveTarget.x, h.moveTarget.y);
+      if (d > 10) {
+        h.facing = h.moveTarget.x >= h.x ? 1 : -1;
+        const step = Math.min(d, HERO.speed * dt);
+        h.x += ((h.moveTarget.x - h.x) / d) * step;
+        h.y += ((h.moveTarget.y - h.y) / d) * step;
+        h.walkPhase += dt * 12;
+      } else {
+        h.moveTarget = null;
+      }
+    }
+
+    // Find nearest orc to cleave (wider aggro when holding position, melee intercept while moving)
+    const aggroR = h.moveTarget ? HERO.range + 26 : 155;
+    let target = null;
+    let bestD = aggroR;
+    for (const e of this.units) {
+      if (e.team !== "orc" || e.dead) continue;
+      const d = dist(h.x, h.y, e.x, e.y);
+      if (d < bestD) {
+        bestD = d;
+        target = e;
+      }
+    }
+
+    if (target) {
+      h.outOfCombatT = 0;
+      if (!h.moveTarget && bestD > HERO.range + target.radius * 0.7) {
+        h.facing = target.x >= h.x ? 1 : -1;
+        h.x += ((target.x - h.x) / bestD) * HERO.speed * dt;
+        h.y += ((target.y - h.y) / bestD) * HERO.speed * dt;
+        h.walkPhase += dt * 11;
+      } else if (bestD <= HERO.range + target.radius + 8 && h.attackCd <= 0) {
+        // Wide Golden Cleave hitting up to 3 nearby orcs!
+        const rateMult = h.buffT > 0 ? 0.8 : 1.0;
+        h.attackCd = HERO.attackRate * rateMult;
+        h.facing = target.x >= h.x ? 1 : -1;
+        h.lunge = 1;
+
+        const cleaveR = HERO.cleaveRadius * (1 + this.perkCount("heroic_cleave") * 0.22);
+        const dmg = Math.round(h.damage * (h.buffT > 0 ? 1.25 : 1.0));
+        const inArc = this.units
+          .filter((e) => e.team === "orc" && !e.dead && dist(h.x, h.y, e.x, e.y) <= cleaveR + e.radius)
+          .sort((a, b) => dist(h.x, h.y, a.x, a.y) - dist(h.x, h.y, b.x, b.y))
+          .slice(0, HERO.cleaveMax);
+
+        const ang = Math.atan2(target.y - h.y, target.x - h.x);
+        this.slashArcs.push({ x: h.x, y: h.y - 24, angle: ang, radius: cleaveR * 0.72, life: 0, dur: 0.24 });
+
+        const stunDur = this.perkCount("knight_stun") > 0 ? 0.9 : 0;
+        for (const e of inArc) {
+          this._damageUnit(e, dmg, true, "hero");
+          // Light knockback + dust puff
+          const kd = Math.max(1, dist(h.x, h.y, e.x, e.y));
+          const kb = e.isBoss ? 8 : 22;
+          e.x += ((e.x - h.x) / kd) * kb;
+          e.y = clamp(e.y + ((e.y - h.y) / kd) * kb, 760, 2120);
+          if (stunDur > 0) e.stunT = Math.max(e.stunT || 0, stunDur);
+        }
+        this._spawnBurst(target.x, target.y - 18, "#ffe27a", 7, 70);
+        this.sfx?.clash?.();
+
+        // Automatic Golden War-Cry when fighting near allies!
+        if (h.warCryCd <= 0) {
+          const allies = this.units.filter((u) => u.team === "human" && !u.dead && dist(h.x, h.y, u.x, u.y) <= HERO.warCryRadius);
+          if (allies.length > 0 || inArc.length >= 2) {
+            h.warCryCd = HERO.warCryCooldown;
+            h.buffT = HERO.warCryDuration;
+            for (const a of allies) a.buffT = HERO.warCryDuration;
+            this.addRing(h.x, h.y - 10, HERO.warCryRadius, "#ffdf66", 0.65, 5);
+            this._spawnBurst(h.x, h.y - 28, "#fff29e", 12, 85);
+            this.sfx?.warCry?.();
+          }
+        }
+      }
+    }
+  }
+
+  _damageHero(amount) {
+    const h = this.hero;
+    if (!h || h.dead) return;
+    h.hp -= amount;
+    h.hitFlash = 1;
+    h.outOfCombatT = 0;
+    this._spawnBurst(h.x, h.y - 24, "#9ed8ff", 4, 50);
+    if (h.hp <= 0) {
+      h.hp = 0;
+      h.dead = true;
+      h.respawnT = HERO.respawnTime;
+      h.moveTarget = null;
+      this._spawnBurst(h.x, h.y - 20, "#ffe066", 16, 100);
     }
   }
 
   resetCamera() {
     this.cam.x = WORLD.defaultCam.x;
     this.cam.y = WORLD.defaultCam.y;
-    // Adapt default zoom slightly to screen width so portrait 390px frames the Citadel + valley identically to mockup
     const widthFactor = clamp(this.viewW / 390, 0.75, 1.55);
     this.cam.zoom = clamp(WORLD.defaultCam.zoom * widthFactor, WORLD.minZoom, WORLD.maxZoom);
     this.cam.vx = 0;
     this.cam.vy = 0;
     this._clampCamera();
-  }
-
-  _spawnStarterSquad() {
-    const startArchers = [
-      [785, 1545], [845, 1530], [905, 1530], [965, 1535], [1020, 1550],
-    ];
-    for (const [x, y] of startArchers) {
-      this._spawnUnit("archer", x, y, null, { x, y });
-    }
-    const startFootmen = [
-      [810, 1615], [875, 1605], [935, 1605], [995, 1615],
-    ];
-    for (const [x, y] of startFootmen) {
-      this._spawnUnit("footman", x, y, null, { x, y });
-    }
   }
 
   resize() {
@@ -226,7 +522,6 @@ export class BastionEngine {
     this._clampCamera();
   }
 
-  // World <-> Screen transforms
   screenToWorld(sx, sy) {
     return {
       x: (sx - this.viewW / 2) / this.cam.zoom + this.cam.x,
@@ -314,7 +609,9 @@ export class BastionEngine {
     st.buildPop = 1.0;
     this._spawnBurst(pad.x, pad.y - 24, "#ffd84d", 18, 100);
     this._spawnBurst(pad.x, pad.y - 40, "#fff6b8", 10, 70);
+    this.addRing(pad.x, pad.y, 92, "#ffe066", 0.45, 4);
     this.sfx?.upgrade?.();
+    this.sfx?.haptic?.(12);
     this._notifyHUD();
     this.cb.onSelectionChange?.(pad);
     return true;
@@ -357,7 +654,7 @@ export class BastionEngine {
     this.cb.onSelectionChange?.(null);
   }
 
-  // --- Wave Spawning ---
+  // --- Wave Spawning (spread across all 3 visible meadow lanes) ---
   startWave(waveNum = this.wave) {
     this.wave = waveNum;
     const cfg = getWaveConfig(waveNum);
@@ -370,9 +667,11 @@ export class BastionEngine {
     for (const g of cfg.groups) {
       const baseDelay = g.delay || 0;
       for (let i = 0; i < g.count; i++) {
-        // Spread each group across all three northern lanes (and wide within each lane)
-        // so waves advance in a natural broad formation instead of single-file.
-        const laneId = g.type === "orc_warboss" ? g.lane : ["west", "center", "east", "center", "west", "east"][(i + this.waveTotalOrcs) % 6];
+        const laneId = g.type === "orc_warboss"
+          ? g.lane
+          : g.type === "orc_raider"
+            ? (i % 2 === 0 ? "west" : "east")
+            : ["west", "center", "east", "center", "west", "east"][(i + this.waveTotalOrcs) % 6];
         const lane = SPAWN_LANES.find((l) => l.id === laneId) || SPAWN_LANES[0];
         const laneCx = laneId === "west" ? 680 : laneId === "east" ? 1120 : 900;
         const spread = laneId === "center" ? 240 : 150;
@@ -402,6 +701,7 @@ export class BastionEngine {
       id: uid(),
       type: typeId,
       team: cfg.team,
+      role: cfg.role || null,
       x,
       y,
       hp,
@@ -415,6 +715,11 @@ export class BastionEngine {
       ranged: !!cfg.ranged,
       projType: cfg.projType || null,
       cleave: cfg.cleave || 0,
+      heavy: !!cfg.heavy,
+      arrowResist: cfg.arrowResist || 0,
+      healCd: cfg.healCooldown ? 2.4 : 0,
+      slamCd: cfg.slamCooldown ? 4.2 : 0,
+      slamWindupT: 0,
       isBoss: !!cfg.isBoss,
       gold: cfg.gold || 0,
       ownerPadId,
@@ -423,6 +728,11 @@ export class BastionEngine {
       walkPhase: Math.random() * Math.PI * 2,
       lunge: 0,
       hitFlash: 0,
+      stunT: 0,
+      burnT: 0,
+      burnDps: 0,
+      burnTickT: 0,
+      buffT: 0,
       dead: false,
     };
     this.units.push(u);
@@ -430,12 +740,18 @@ export class BastionEngine {
   }
 
   // --- Active Ability: Aimed Fire Volley ---
+  getFireVolleyCooldown() {
+    const rStack = this.perkCount("rapid_volley");
+    return FIRE_VOLLEY.cooldown * Math.pow(0.65, rStack);
+  }
+
   toggleFireAim() {
     if (this.fireCooldown > 0 || this.gameOver) return false;
     this.fireAimMode = !this.fireAimMode;
     if (this.fireAimMode) {
       this.buildCardType = null;
       this.selectedPadId = null;
+      this.keepSelected = false;
       this.cb.onSelectionChange?.(null);
     }
     this._notifyHUD();
@@ -444,17 +760,18 @@ export class BastionEngine {
 
   castFireVolley(wx, wy) {
     if (this.fireCooldown > 0) return false;
-    this.fireCooldown = FIRE_VOLLEY.cooldown;
+    this.fireCooldown = this.getFireVolleyCooldown();
     this.fireAimMode = false;
-    for (let i = 0; i < FIRE_VOLLEY.arrowCount; i++) {
+    const count = FIRE_VOLLEY.arrowCount + this.perkCount("rapid_volley") * 3;
+    for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const rad = Math.sqrt(Math.random()) * FIRE_VOLLEY.radius * 0.85;
       const tx = wx + Math.cos(ang) * rad;
       const ty = wy + Math.sin(ang) * rad;
       this.volleyRain.push({
-        delay: i * 0.065,
+        delay: i * 0.055,
         t: 0,
-        dur: 0.42,
+        dur: 0.40,
         sx: tx - 140,
         sy: ty - 420,
         tx,
@@ -488,7 +805,12 @@ export class BastionEngine {
     for (const pad of this.pads) {
       if (pad.structure) pad.structure.hp = pad.structure.maxHp;
     }
-    // Knock back & damage nearby orcs
+    if (this.hero) {
+      this.hero.dead = false;
+      this.hero.hp = this.hero.maxHp;
+      this.hero.x = WORLD.keepX;
+      this.hero.y = WORLD.keepY - 98;
+    }
     for (const u of this.units) {
       if (u.team === "orc" && !u.dead) {
         u.y = Math.max(920, u.y - 260);
@@ -501,7 +823,6 @@ export class BastionEngine {
 
   // --- Main Fixed-Step Update ---
   update(dtRaw) {
-    // FPS counter
     this._fpsFrames++;
     const now = performance.now();
     if (now - this._fpsLast >= 500) {
@@ -519,6 +840,17 @@ export class BastionEngine {
       this._clampCamera();
     }
 
+    // Decay micro screen-shake
+    if (this.shakeMag > 0.15) {
+      this.shakeMag *= Math.pow(0.0015, dtRaw);
+      this.shakeX = (Math.random() - 0.5) * 2 * this.shakeMag;
+      this.shakeY = (Math.random() - 0.5) * 2 * this.shakeMag;
+    } else {
+      this.shakeMag = 0;
+      this.shakeX = 0;
+      this.shakeY = 0;
+    }
+
     if (this.paused || this.gameOver) return;
 
     const dt = Math.min(dtRaw, 0.05) * this.speedMult;
@@ -530,7 +862,9 @@ export class BastionEngine {
 
     // Wave countdown / spawn queue
     if (!this.waveActive) {
+      const prevSec = Math.ceil(this.waveCountdown);
       this.waveCountdown -= dt;
+      if (Math.ceil(this.waveCountdown) !== prevSec) this._notifyHUD();
       if (this.waveCountdown <= 0) {
         this.startWave(this.wave);
       }
@@ -543,33 +877,48 @@ export class BastionEngine {
           if (spawned) spawned.laneBias = item.laneBias || 0;
         }
       }
-      // Check wave clear
       const aliveOrcs = this.units.some((u) => u.team === "orc" && !u.dead);
       if (this.spawnQueue.length === 0 && !aliveOrcs) {
         const cfg = getWaveConfig(this.wave);
+        const clearedWave = this.wave;
         this.waveActive = false;
         this.gold += cfg.reward;
-        this.gems += this.wave % 5 === 0 ? 5 : 1;
-        this.cb.onWaveClear?.(this.wave, cfg.reward);
+        this.gems += clearedWave % 5 === 0 ? 5 : 1;
         this.wave += 1;
         this.waveCountdown = PREP.betweenWaves;
+        this.pendingDecree = true;
+        this.paused = true;
+        const choices = this.rollDecreeChoices();
         this.sfx?.coin?.();
         this._notifyHUD();
+        this.cb.onWaveClear?.(clearedWave, cfg.reward, choices);
       }
     }
 
     this._updateStructures(dt);
     this._updateKeepDefense(dt);
     this._updatePeons(dt);
+    this._updateHero(dt);
     this._updateUnits(dt);
     this._updateProjectiles(dt);
     this._updateVolleyRain(dt);
     this._updateParticles(dt);
+    this._updateEffects(dt);
     this._updateDamageNums(dt);
     this._updateCoinPops(dt);
   }
 
-  // Central Keep fires light defensive arrows at the nearest orc in range
+  _updateEffects(dt) {
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      this.rings[i].life += dt;
+      if (this.rings[i].life >= this.rings[i].dur) this.rings.splice(i, 1);
+    }
+    for (let i = this.slashArcs.length - 1; i >= 0; i--) {
+      this.slashArcs[i].life += dt;
+      if (this.slashArcs[i].life >= this.slashArcs[i].dur) this.slashArcs.splice(i, 1);
+    }
+  }
+
   _updateKeepDefense(dt) {
     this.keepAttackCd -= dt;
     if (this.keepAttackCd > 0) return;
@@ -597,6 +946,7 @@ export class BastionEngine {
       arc: 70,
       damage: KEEP_DEFENSE.damage,
       splash: 0,
+      flaming: this.perkCount("flaming_arrows") > 0,
     });
     this.sfx?.arrow?.();
   }
@@ -605,13 +955,12 @@ export class BastionEngine {
     for (const pad of this.pads) {
       const st = pad.structure;
       if (!st) continue;
-      if (st.hitFlash > 0) st.hitFlash = Math.max(0, st.hitFlash - dt * 4);
+      if (st.hitFlash > 0) st.hitFlash = Math.max(0, st.hitFlash - dt * 5);
       if (st.buildPop > 0) st.buildPop = Math.max(0, st.buildPop - dt * 4.5);
 
       const cfg = STRUCTURES[st.type];
       const lvIdx = st.level - 1;
 
-      // Troop spawning (Barracks, Archer Tower, Knight Hall)
       if (cfg.spawnType) {
         const owned = this.units.filter((u) => !u.dead && u.ownerPadId === pad.id).length;
         if (owned < cfg.maxSquad[lvIdx]) {
@@ -630,7 +979,6 @@ export class BastionEngine {
         }
       }
 
-      // Ranged tower attacks (Archer Tower, Siege Catapult)
       if (cfg.range) {
         st.attackTimer -= dt;
         if (st.attackTimer <= 0) {
@@ -639,7 +987,6 @@ export class BastionEngine {
           let bestY = -Infinity;
           for (const u of this.units) {
             if (u.team === "orc" && !u.dead && dist(pad.x, pad.y, u.x, u.y) <= range) {
-              // Prioritize furthest-advanced orc (highest Y)
               if (u.y > bestY) {
                 bestY = u.y;
                 target = u;
@@ -649,6 +996,9 @@ export class BastionEngine {
           if (target) {
             st.attackTimer = cfg.fireRate[lvIdx];
             const isSiege = st.type === "siege";
+            const siegeStack = this.perkCount("explosive_siege");
+            const dmg = isSiege ? Math.round(cfg.damage[lvIdx] * (1 + siegeStack * 0.25)) : cfg.damage[lvIdx];
+            const splash = isSiege ? Math.round(cfg.splash[lvIdx] * (1 + siegeStack * 0.45)) : 0;
             this.projectiles.push({
               kind: isSiege ? "boulder" : "arrow",
               sx: pad.x,
@@ -659,8 +1009,9 @@ export class BastionEngine {
               t: 0,
               dur: isSiege ? 0.68 : 0.36,
               arc: isSiege ? 135 : 58,
-              damage: cfg.damage[lvIdx],
-              splash: isSiege ? cfg.splash[lvIdx] : 0,
+              damage: dmg,
+              splash,
+              flaming: !isSiege && this.perkCount("flaming_arrows") > 0,
             });
             if (isSiege) this.sfx?.explosion?.();
             else this.sfx?.arrow?.();
@@ -671,14 +1022,35 @@ export class BastionEngine {
   }
 
   _updateUnits(dt) {
+    const spikeStacks = this.perkCount("spiked_bastions");
+    const stunStacks = this.perkCount("knight_stun");
+
     for (const u of this.units) {
       if (u.dead) continue;
-      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt * 5);
+      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt * 6);
       if (u.lunge > 0) u.lunge = Math.max(0, u.lunge - dt * 5);
+      if (u.buffT > 0) u.buffT = Math.max(0, u.buffT - dt);
       if (u.attackCd > 0) u.attackCd -= dt;
 
+      // Burn DoT (Flaming Arrows perk)
+      if (u.burnT > 0) {
+        u.burnT -= dt;
+        u.burnTickT -= dt;
+        if (u.burnTickT <= 0) {
+          u.burnTickT = 0.6;
+          this._spawnBurst(u.x, u.y - 26, "#ff7b1c", 2, 34);
+          this._damageUnit(u, Math.max(4, Math.round(u.burnDps * 0.6)), false, "burn");
+          if (u.dead) continue;
+        }
+      }
+
+      // Stun check (Knight Charge Stun perk)
+      if (u.stunT > 0) {
+        u.stunT = Math.max(0, u.stunT - dt);
+        continue;
+      }
+
       if (u.team === "human") {
-        // Find nearest orc within aggro radius (340 for melee, 380 for ranged)
         const aggro = u.ranged ? 380 : 340;
         let target = null;
         let bestD = aggro;
@@ -691,13 +1063,17 @@ export class BastionEngine {
           }
         }
 
+        const speedMult = u.buffT > 0 ? 1.2 : 1.0;
+        const dmgMult = u.buffT > 0 ? 1.25 : 1.0;
+        const rateMult = u.buffT > 0 ? 0.8 : 1.0;
+
         if (target) {
           u.facing = target.x >= u.x ? 1 : -1;
           if (bestD <= u.range + target.radius) {
-            // Attack!
             if (u.attackCd <= 0) {
-              u.attackCd = u.attackRate;
+              u.attackCd = u.attackRate * rateMult;
               u.lunge = 1;
+              const dmg = Math.round(u.damage * dmgMult);
               if (u.ranged) {
                 this.projectiles.push({
                   kind: "arrow",
@@ -709,16 +1085,26 @@ export class BastionEngine {
                   t: 0,
                   dur: 0.30,
                   arc: 42,
-                  damage: u.damage,
+                  damage: dmg,
                   splash: 0,
+                  flaming: this.perkCount("flaming_arrows") > 0,
                 });
                 this.sfx?.arrow?.();
               } else {
-                this._damageUnit(target, u.damage, true);
+                this._damageUnit(target, dmg, true, u.heavy ? "knight" : "melee");
+                if (u.heavy) {
+                  // Knight heavy knockback + dust + stun if perk owned
+                  const kd = Math.max(1, dist(u.x, u.y, target.x, target.y));
+                  const kb = target.isBoss ? 5 : 16;
+                  target.x += ((target.x - u.x) / kd) * kb;
+                  target.y = clamp(target.y + ((target.y - u.y) / kd) * kb, 760, 2120);
+                  this._spawnBurst(target.x, target.y - 6, "#d9c298", 3, 35);
+                  if (stunStacks > 0) target.stunT = Math.max(target.stunT || 0, 0.9);
+                }
                 if (u.cleave > 0) {
                   for (const other of this.units) {
                     if (other.team === "orc" && !other.dead && other.id !== target.id && dist(target.x, target.y, other.x, other.y) <= u.cleave) {
-                      this._damageUnit(other, Math.round(u.damage * 0.55), false);
+                      this._damageUnit(other, Math.round(dmg * 0.55), false, "knight");
                     }
                   }
                 }
@@ -726,25 +1112,89 @@ export class BastionEngine {
               }
             }
           } else {
-            // March toward orc
-            const dx = (target.x - u.x) / bestD;
-            const dy = (target.y - u.y) / bestD;
-            u.x += dx * u.speed * dt;
-            u.y += dy * u.speed * dt;
+            u.x += ((target.x - u.x) / bestD) * u.speed * speedMult * dt;
+            u.y += ((target.y - u.y) / bestD) * u.speed * speedMult * dt;
             u.walkPhase += dt * 11;
           }
         } else if (u.rally) {
-          // Return to rally post
           const d = dist(u.x, u.y, u.rally.x, u.rally.y);
           if (d > 10) {
             u.facing = u.rally.x >= u.x ? 1 : -1;
-            u.x += ((u.rally.x - u.x) / d) * u.speed * dt;
-            u.y += ((u.rally.y - u.y) / d) * u.speed * dt;
+            u.x += ((u.rally.x - u.x) / d) * u.speed * speedMult * dt;
+            u.y += ((u.rally.y - u.y) / d) * u.speed * speedMult * dt;
             u.walkPhase += dt * 9;
           }
         }
       } else {
-        // Orc AI: engage nearby human unit, blocking wall/structure, or march toward Human Keep
+        // --- ORC AI (including Shaman Heal Pulse & Warboss Ground-Slam!) ---
+        if (u.role === "shaman") {
+          u.healCd -= dt;
+          if (u.healCd <= 0) {
+            const cfg = UNITS.orc_shaman;
+            const injured = this.units.filter((o) => o.team === "orc" && !o.dead && o.hp < o.maxHp && dist(u.x, u.y, o.x, o.y) <= cfg.healRadius);
+            if (injured.length > 0) {
+              u.healCd = cfg.healCooldown;
+              this.addRing(u.x, u.y - 10, cfg.healRadius, "#3ef08a", 0.65, 4.5);
+              this._spawnBurst(u.x, u.y - 34, "#4fff9b", 10, 65);
+              for (const o of injured) {
+                o.hp = Math.min(o.maxHp, o.hp + cfg.healAmount);
+              }
+              this._spawnHealNumber(u.x, u.y - 54, cfg.healAmount);
+              this.sfx?.heal?.();
+            } else {
+              u.healCd = 0.8;
+            }
+          }
+        }
+
+        // Warboss Ground-Slam windup & smash!
+        if (u.isBoss) {
+          const cfg = UNITS.orc_warboss;
+          if (u.slamWindupT > 0) {
+            u.slamWindupT -= dt;
+            if (u.slamWindupT <= 0) {
+              // Execute Warboss Ground-Slam!
+              this.addRing(u.x, u.y, cfg.slamRadius, "#ff4b3e", 0.55, 6);
+              this._spawnBurst(u.x, u.y - 10, "#ff8b3d", 18, 125);
+              this.addShake(8.5);
+              this.sfx?.slam?.();
+              for (const h of this.units) {
+                if (h.team === "human" && !h.dead && dist(u.x, u.y, h.x, h.y) <= cfg.slamRadius) {
+                  this._damageUnit(h, cfg.slamDamage, false, "boss");
+                  const kd = Math.max(1, dist(u.x, u.y, h.x, h.y));
+                  h.x += ((h.x - u.x) / kd) * 32;
+                  h.y += ((h.y - u.y) / kd) * 32;
+                }
+              }
+              if (this.hero && !this.hero.dead && dist(u.x, u.y, this.hero.x, this.hero.y) <= cfg.slamRadius) {
+                this._damageHero(Math.round(cfg.slamDamage * 0.85));
+              }
+              for (const pad of this.pads) {
+                if (pad.structure && dist(u.x, u.y, pad.x, pad.y) <= cfg.slamRadius + 24) {
+                  pad.structure.hp -= cfg.slamDamage;
+                  pad.structure.hitFlash = 1;
+                }
+              }
+            }
+            continue;
+          } else {
+            u.slamCd -= dt;
+            if (u.slamCd <= 0) {
+              const victimNear =
+                this.units.some((h) => h.team === "human" && !h.dead && dist(u.x, u.y, h.x, h.y) <= cfg.slamRadius) ||
+                (this.hero && !this.hero.dead && dist(u.x, u.y, this.hero.x, this.hero.y) <= cfg.slamRadius);
+              if (victimNear) {
+                u.slamCd = cfg.slamCooldown;
+                u.slamWindupT = cfg.slamWindup;
+                continue;
+              } else {
+                u.slamCd = 1.0;
+              }
+            }
+          }
+        }
+
+        // Engage nearby human unit, Hero Commander, blocking structure, or march toward Keep
         let targetUnit = null;
         let bestUD = 185;
         for (const h of this.units) {
@@ -756,7 +1206,9 @@ export class BastionEngine {
           }
         }
 
-        // Check blocking Bastion Wall or forward structure
+        const heroD = this.hero && !this.hero.dead ? dist(u.x, u.y, this.hero.x, this.hero.y) : Infinity;
+        const engageHero = heroD < 190 && heroD <= bestUD + 20;
+
         let targetPad = null;
         let bestPD = 135;
         for (const pad of this.pads) {
@@ -768,17 +1220,30 @@ export class BastionEngine {
           }
         }
 
-        if (targetUnit && bestUD <= bestPD + 35) {
+        if (engageHero) {
+          u.facing = this.hero.x >= u.x ? 1 : -1;
+          if (heroD <= u.range + HERO.radius) {
+            if (u.attackCd <= 0) {
+              u.attackCd = u.attackRate;
+              u.lunge = 1;
+              this._damageHero(u.damage);
+            }
+          } else {
+            u.x += ((this.hero.x - u.x) / heroD) * u.speed * dt;
+            u.y += ((this.hero.y - u.y) / heroD) * u.speed * dt;
+            u.walkPhase += dt * 10;
+          }
+        } else if (targetUnit && bestUD <= bestPD + 35) {
           u.facing = targetUnit.x >= u.x ? 1 : -1;
           if (bestUD <= u.range + targetUnit.radius) {
             if (u.attackCd <= 0) {
               u.attackCd = u.attackRate;
               u.lunge = 1;
-              this._damageUnit(targetUnit, u.damage, false);
+              this._damageUnit(targetUnit, u.damage, false, "orc");
               if (u.cleave > 0) {
                 for (const other of this.units) {
                   if (other.team === "human" && !other.dead && other.id !== targetUnit.id && dist(targetUnit.x, targetUnit.y, other.x, other.y) <= u.cleave) {
-                    this._damageUnit(other, Math.round(u.damage * 0.5), false);
+                    this._damageUnit(other, Math.round(u.damage * 0.5), false, "orc");
                   }
                 }
               }
@@ -798,11 +1263,10 @@ export class BastionEngine {
               st.hp -= u.damage;
               st.hitFlash = 1;
               this._spawnBurst(targetPad.x, targetPad.y - 20, "#ffaa44", 5, 45);
-              // Bastion Wall thorns damage
               const cfg = STRUCTURES[st.type];
-              if (cfg.thorns) {
-                this._damageUnit(u, cfg.thorns[st.level - 1], false);
-              }
+              let reflect = cfg.thorns ? cfg.thorns[st.level - 1] : 0;
+              if (spikeStacks > 0 && st.type === "wall") reflect += Math.round(u.damage * 0.35 * spikeStacks);
+              if (reflect > 0) this._damageUnit(u, reflect, false, "thorns");
               if (st.hp <= 0) {
                 this._spawnBurst(targetPad.x, targetPad.y - 20, "#d8c39a", 16, 95);
                 targetPad.structure = null;
@@ -818,7 +1282,7 @@ export class BastionEngine {
             u.walkPhase += dt * 9;
           }
         } else {
-          // March south toward Human Keep, holding a broad lane formation until near the citadel
+          // Shamans hang slightly behind advancing frontline orcs when possible
           const formT = clamp((WORLD.keepY - 120 - u.y) / 520, 0, 1);
           const goalX = WORLD.keepX + (u.laneBias || 0) * formT;
           const dk = dist(u.x, u.y, goalX, WORLD.keepY);
@@ -828,6 +1292,9 @@ export class BastionEngine {
               u.lunge = 1;
               this.keepHp = Math.max(0, this.keepHp - u.damage);
               this._spawnBurst(WORLD.keepX, WORLD.keepY - 40, "#ff7744", 7, 65);
+              if (spikeStacks > 0) {
+                this._damageUnit(u, Math.round(u.damage * 0.35 * spikeStacks), false, "thorns");
+              }
               this._notifyHUD();
               if (this.keepHp <= 0 && !this.gameOver) {
                 this.gameOver = true;
@@ -844,7 +1311,7 @@ export class BastionEngine {
       }
     }
 
-    // Soft unit separation so squads form readable ranks rather than stacking on one pixel
+    // Soft unit separation
     const len = this.units.length;
     for (let i = 0; i < len; i++) {
       const a = this.units[i];
@@ -869,28 +1336,43 @@ export class BastionEngine {
       }
     }
 
-    // Prune dead units
     if (this.units.some((u) => u.dead)) {
       this.units = this.units.filter((u) => !u.dead);
     }
   }
 
-  _damageUnit(target, amount, showNumber = true) {
+  _damageUnit(target, amount, showNumber = true, source = "melee") {
     if (target.dead) return;
-    target.hp -= amount;
+    let dmg = amount;
+    let blocked = false;
+
+    // Shield Brute blocks 55% of arrow damage!
+    if (source === "arrow" && target.arrowResist > 0) {
+      dmg = Math.max(2, Math.round(amount * (1 - target.arrowResist)));
+      blocked = true;
+      this.sfx?.block?.();
+    }
+
+    target.hp -= dmg;
     target.hitFlash = 1;
-    this._spawnBurst(target.x, target.y - 24, target.team === "orc" ? "#ffcf5c" : "#8fd4ff", 5, 58);
+    this._spawnBurst(target.x, target.y - 24, blocked ? "#c9d4e3" : (target.team === "orc" ? "#ffcf5c" : "#8fd4ff"), 5, 58);
 
     if (showNumber && target.team === "orc") {
-      this._spawnDamageNumber(target.x, target.y - (target.isBoss ? 68 : 42), amount);
+      if (blocked) {
+        this._spawnDamageNumber(target.x, target.y - 44, "BLOCK", "#d2dce8", false);
+      } else {
+        this._spawnDamageNumber(target.x, target.y - (target.isBoss ? 68 : 42), dmg);
+      }
     }
 
     if (target.hp <= 0) {
       target.dead = true;
-      this._spawnBurst(target.x, target.y - 20, target.team === "orc" ? "#ff9838" : "#6ab7ff", target.isBoss ? 20 : 10, target.isBoss ? 120 : 75);
+      this._spawnBurst(target.x, target.y - 20, target.team === "orc" ? "#ff9838" : "#6ab7ff", target.isBoss ? 22 : 10, target.isBoss ? 125 : 75);
       if (target.team === "orc") {
-        this.gold += target.gold;
-        this._spawnCoinPop(target.x, target.y - (target.isBoss ? 60 : 36), target.gold);
+        const spoilsMult = 1 + this.perkCount("war_spoils") * 0.35;
+        const drop = Math.round(target.gold * spoilsMult);
+        this.gold += drop;
+        this._spawnCoinPop(target.x, target.y - (target.isBoss ? 60 : 36), drop);
         this.sfx?.coin?.();
         this.waveKilledOrcs++;
         this._notifyHUD();
@@ -898,27 +1380,31 @@ export class BastionEngine {
     }
   }
 
-  // Strictly spaced damage numbers: max 8 active, >= 38px screen-space separation (ZERO collisions!)
-  _spawnDamageNumber(wx, wy, amount) {
+  _spawnDamageNumber(wx, wy, val, colorOverride = null, forceBig = null) {
     if (this.damageNums.length >= 8) return;
     const sc = this.worldToScreen(wx, wy);
     for (const dn of this.damageNums) {
       const other = this.worldToScreen(dn.x, dn.y);
-      if (Math.hypot(sc.x - other.x, sc.y - other.y) < 38) {
-        return; // Skip if too close on screen
-      }
+      if (Math.hypot(sc.x - other.x, sc.y - other.y) < 38) return;
     }
+    const isNum = typeof val === "number";
     this.damageNums.push({
       x: wx,
       y: wy,
-      text: String(Math.round(amount)),
+      text: isNum ? String(Math.round(val)) : String(val),
+      color: colorOverride,
       life: 0,
       maxLife: 0.78,
-      big: amount >= 65,
+      big: forceBig !== null ? forceBig : (isNum && val >= 65),
     });
   }
 
+  _spawnHealNumber(wx, wy, amount) {
+    this._spawnDamageNumber(wx, wy, "+" + Math.round(amount), "#6effa8", false);
+  }
+
   _updateProjectiles(dt) {
+    const flameStacks = this.perkCount("flaming_arrows");
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.t += dt / p.dur;
@@ -931,15 +1417,25 @@ export class BastionEngine {
       }
       if (p.t >= 1) {
         if (p.splash > 0) {
-          this._spawnBurst(p.tx, p.ty, "#ff9933", 14, 105);
+          // Fiery Siege Boulder impact + shockwave ring + micro screen-shake!
+          this.addRing(p.tx, p.ty, p.splash, "#ff9933", 0.42, 4.5);
+          this._spawnBurst(p.tx, p.ty, "#ff9933", 16, 115);
+          this._spawnBurst(p.tx, p.ty, "#ffe27a", 8, 75);
+          this.addShake(4.8 + this.perkCount("explosive_siege") * 2.2);
           for (const u of this.units) {
             if (u.team === "orc" && !u.dead && dist(p.tx, p.ty, u.x, u.y) <= p.splash) {
-              this._damageUnit(u, p.damage, true);
+              this._damageUnit(u, p.damage, true, "siege");
             }
           }
         } else if (p.targetId) {
           const tgt = this.units.find((u) => u.id === p.targetId && !u.dead);
-          if (tgt) this._damageUnit(tgt, p.damage, true);
+          if (tgt) {
+            this._damageUnit(tgt, p.damage, true, "arrow");
+            if (p.flaming && !tgt.dead) {
+              tgt.burnT = 3.0;
+              tgt.burnDps = 10 * Math.max(1, flameStacks);
+            }
+          }
         }
         this.projectiles.splice(i, 1);
       }
@@ -956,10 +1452,13 @@ export class BastionEngine {
       v.t += dt / v.dur;
       if (v.t >= 1 && !v.hit) {
         v.hit = true;
-        this._spawnBurst(v.tx, v.ty, "#ff9d2e", 11, 90);
+        this.addRing(v.tx, v.ty, FIRE_VOLLEY.splashRadius, "#ff9d2e", 0.36, 4);
+        this._spawnBurst(v.tx, v.ty, "#ff9d2e", 12, 95);
+        this._spawnBurst(v.tx, v.ty, "#fff29a", 5, 60);
+        this.addShake(5.5);
         for (const u of this.units) {
           if (u.team === "orc" && !u.dead && dist(v.tx, v.ty, u.x, u.y) <= FIRE_VOLLEY.splashRadius) {
-            this._damageUnit(u, FIRE_VOLLEY.damagePerArrow, true);
+            this._damageUnit(u, FIRE_VOLLEY.damagePerArrow, true, "volley");
           }
         }
         this.volleyRain.splice(i, 1);
@@ -967,11 +1466,9 @@ export class BastionEngine {
     }
   }
 
-  // Floating gold coin reward "+16" that drifts gently upward
   _spawnCoinPop(wx, wy, amount) {
     if (!amount) return;
     if (this.coinPops.length >= 7) this.coinPops.shift();
-    // Nudge sideways if another coin pop is right on top of it
     let x = wx + 26;
     for (const c of this.coinPops) {
       if (Math.hypot(c.x - x, c.y - wy) < 46) x += 44;
@@ -1040,39 +1537,35 @@ export class BastionEngine {
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
 
-    // Background valley edge color
     ctx.fillStyle = "#5c8c34";
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
-    // Apply camera transform
-    ctx.translate(this.viewW / 2, this.viewH / 2);
+    // Apply camera transform + micro screen-shake
+    ctx.translate(this.viewW / 2 + this.shakeX, this.viewH / 2 + this.shakeY);
     ctx.scale(this.cam.zoom, this.cam.zoom);
     ctx.translate(-this.cam.x, -this.cam.y);
 
     // 1. Baked sunlit valley terrain + curved stone Citadel fortress wall
     ctx.drawImage(this.terrain, 0, 0);
 
-    // 2. Build Pads (circular recessed stone-and-gold pads on ground layer)
+    // 2. Build Pads
     const padSprite = this.sprites.build_pad;
     for (const pad of this.pads) {
       if (pad.structure) continue;
       const isSelected = this.selectedPadId === pad.id;
       const isEligibleCard = this.buildCardType && STRUCTURES[this.buildCardType].padTypes.includes(pad.type);
 
-      // Soft ground shadow
       ctx.fillStyle = "rgba(38, 56, 20, 0.28)";
       ctx.beginPath();
       ctx.ellipse(pad.x, pad.y + 4, 52, 34, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Draw circular stone-and-gold build pad sprite
       if (padSprite) {
         const w = pad.type === "wall" ? 96 : 104;
         const h = w * 0.72;
         ctx.drawImage(padSprite, pad.x - w / 2, pad.y - h / 2, w, h);
       }
 
-      // Choke-line wall pads carry a subtle stone-and-shield emblem so defensive spots read at a glance
       if (pad.type === "wall") {
         ctx.save();
         ctx.translate(pad.x, pad.y - 1);
@@ -1100,7 +1593,6 @@ export class BastionEngine {
         ctx.restore();
       }
 
-      // Highlight pulse when a build card is active or pad is tapped
       if (isSelected || isEligibleCard) {
         const pulse = 0.65 + 0.35 * Math.sin(this.time * 6);
         ctx.strokeStyle = isSelected ? "#fff29c" : `rgba(255, 226, 102, ${pulse.toFixed(2)})`;
@@ -1111,61 +1603,92 @@ export class BastionEngine {
       }
     }
 
-    // 3. Collect all Y-sorted 2.5D renderables (Keep, Structures, Units, Env Props)
+    // 2b. Expanding ground effect rings (War-Cry, Shaman Heal, Warboss Slam, Waypoint Ripples, Explosions)
+    for (const r of this.rings) {
+      const t = clamp(r.life / r.dur, 0, 1);
+      const rad = r.maxR * (0.2 + 0.8 * (1 - Math.pow(1 - t, 2)));
+      ctx.save();
+      ctx.globalAlpha = 1 - t;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = r.lineWidth * (1 - t * 0.4);
+      ctx.beginPath();
+      ctx.ellipse(r.x, r.y, rad, rad * 0.72, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2c. Warboss Ground-Slam crimson telegraph ring
+    for (const u of this.units) {
+      if (u.isBoss && !u.dead && u.slamWindupT > 0) {
+        const cfg = UNITS.orc_warboss;
+        const pct = 1 - u.slamWindupT / cfg.slamWindup;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 58, 46, ${(0.16 + pct * 0.22).toFixed(2)})`;
+        ctx.strokeStyle = "#ff4c3b";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(u.x, u.y, cfg.slamRadius, cfg.slamRadius * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(u.x, u.y, cfg.slamRadius * pct, cfg.slamRadius * 0.72 * pct, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = "#ffcf70";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 3. Y-sorted 2.5D renderables
     const drawList = [];
-
-    // Central Human Keep
-    drawList.push({
-      y: WORLD.keepY,
-      draw: () => this._drawKeep(ctx),
-    });
-
-    // Built Structures
+    drawList.push({ y: WORLD.keepY, draw: () => this._drawKeep(ctx) });
     for (const pad of this.pads) {
-      if (!pad.structure) continue;
-      drawList.push({
-        y: pad.y,
-        draw: () => this._drawStructure(ctx, pad),
-      });
+      if (pad.structure) drawList.push({ y: pad.y, draw: () => this._drawStructure(ctx, pad) });
     }
-
-    // Environment Props (Cliffs, Pine Trees, Orc Banners)
     for (const prop of this.envProps) {
-      drawList.push({
-        y: prop.y,
-        draw: () => this._drawEnvProp(ctx, prop),
-      });
+      drawList.push({ y: prop.y, draw: () => this._drawEnvProp(ctx, prop) });
     }
-
-    // Gem veins
     for (const v of this.veins) {
       drawList.push({ y: v.y, draw: () => this._drawVein(ctx, v) });
     }
-
-    // Peon workers
     for (const p of this.peons) {
       drawList.push({ y: p.y, draw: () => this._drawPeon(ctx, p) });
     }
-
-    // Units (Humans & Orcs)
+    if (this.hero && !this.hero.dead) {
+      drawList.push({ y: this.hero.y, draw: () => this._drawHero(ctx) });
+    }
     for (const u of this.units) {
-      if (u.dead) continue;
-      drawList.push({
-        y: u.y,
-        draw: () => this._drawUnit(ctx, u),
-      });
+      if (!u.dead) drawList.push({ y: u.y, draw: () => this._drawUnit(ctx, u) });
     }
 
     drawList.sort((a, b) => a.y - b.y);
     for (const item of drawList) item.draw();
 
-    // 4. Projectiles (Arrows & Siege Boulders)
-    this._drawProjectiles(ctx);
+    // 3b. Golden Hero Cleave Slash Arcs
+    for (const s of this.slashArcs) {
+      const t = clamp(s.life / s.dur, 0, 1);
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.globalAlpha = 1 - t;
+      ctx.strokeStyle = "#ffe875";
+      ctx.lineWidth = 9 * (1 - t * 0.5);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius, s.angle - 0.95, s.angle + 0.95);
+      ctx.stroke();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3.5 * (1 - t * 0.5);
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius - 4, s.angle - 0.75, s.angle + 0.75);
+      ctx.stroke();
+      ctx.restore();
+    }
 
-    // 5. Fire Volley Meteor-Arrows
+    // 4. Projectiles & Fire Volley
+    this._drawProjectiles(ctx);
     this._drawVolleyRain(ctx);
 
-    // 6. Compact Hit Sparks & Burst Particles
+    // 5. Particles
     for (const p of this.particles) {
       const alpha = 1 - p.life / p.maxLife;
       ctx.globalAlpha = alpha;
@@ -1176,7 +1699,7 @@ export class BastionEngine {
     }
     ctx.globalAlpha = 1;
 
-    // 7. Aiming Reticle for Fire Volley or Rally mode
+    // 6. Fire Volley aiming reticle
     if (this.fireAimMode && this.hoverWorld) {
       ctx.save();
       ctx.strokeStyle = "rgba(255, 130, 35, 0.9)";
@@ -1190,23 +1713,23 @@ export class BastionEngine {
       ctx.restore();
     }
 
-    // 8. Crisp, non-overlapping bold white dark-outlined Damage Numbers
+    // 7. Damage & Heal Numbers
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const dn of this.damageNums) {
       const alpha = dn.life < 0.55 ? 1 : 1 - (dn.life - 0.55) / (dn.maxLife - 0.55);
       ctx.globalAlpha = clamp(alpha, 0, 1);
-      const sz = dn.big ? 30 : 25;
+      const sz = dn.big ? 30 : 23;
       ctx.font = `900 ${sz}px "Fredoka", "Trebuchet MS", system-ui, sans-serif`;
       ctx.lineWidth = 5;
       ctx.strokeStyle = "rgba(20, 16, 12, 0.92)";
       ctx.strokeText(dn.text, dn.x, dn.y);
-      ctx.fillStyle = dn.big ? "#ffe875" : "#ffffff";
+      ctx.fillStyle = dn.color || (dn.big ? "#ffe875" : "#ffffff");
       ctx.fillText(dn.text, dn.x, dn.y);
     }
     ctx.globalAlpha = 1;
 
-    // 9. Floating gold coin rewards
+    // 8. Floating gold coin rewards
     for (const c of this.coinPops) {
       const alpha = c.life < 0.8 ? 1 : 1 - (c.life - 0.8) / (c.maxLife - 0.8);
       ctx.globalAlpha = clamp(alpha, 0, 1);
@@ -1240,7 +1763,6 @@ export class BastionEngine {
     const img = this.sprites.keep;
     const x = WORLD.keepX;
     const y = WORLD.keepY;
-    // Soft ground shadow
     ctx.fillStyle = "rgba(35, 28, 16, 0.34)";
     ctx.beginPath();
     ctx.ellipse(x, y + 6, 86, 46, 0, 0, Math.PI * 2);
@@ -1253,7 +1775,6 @@ export class BastionEngine {
       ctx.drawImage(img, x - w / 2, y - h + 26, w, h);
     }
 
-    // Keep HP bar only if damaged
     if (this.keepSelected) {
       ctx.strokeStyle = "#fff29c";
       ctx.lineWidth = 4.5;
@@ -1261,8 +1782,75 @@ export class BastionEngine {
       ctx.ellipse(x, y + 6, 96, 52, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
+
     if (this.keepHp < this.keepMaxHp) {
       this._drawHpBar(ctx, x, y - 165, 92, 9, this.keepHp / this.keepMaxHp, "#3898ff");
+    }
+
+    // Hero respawn circular gold arc on the Keep (only while Hero is respawning)
+    if (this.hero && this.hero.dead) {
+      const pct = clamp(1 - this.hero.respawnT / HERO.respawnTime, 0, 1);
+      ctx.save();
+      ctx.translate(x, y - 115);
+      ctx.fillStyle = "rgba(20, 26, 40, 0.85)";
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffd94a";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 17, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#ffe885";
+      ctx.font = "900 14px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(Math.ceil(this.hero.respawnT)), 0, 1);
+      ctx.restore();
+    }
+  }
+
+  _drawHero(ctx) {
+    const h = this.hero;
+    const img = this.sprites.unit_hero;
+    if (!img) return;
+    const scale = HERO.drawScale;
+    const w = img.width * scale;
+    const hPx = img.height * scale;
+    const bob = Math.abs(Math.sin(h.walkPhase)) * 5;
+    const lungeOffset = h.lunge * -10;
+
+    // Subtle pulsing golden aura ring under the Paladin Hero's feet
+    const pulse = 0.72 + 0.28 * Math.sin(this.time * 4.5);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 220, 82, ${pulse.toFixed(2)})`;
+    ctx.fillStyle = "rgba(255, 215, 70, 0.14)";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.ellipse(h.x, h.y + 3, 38, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Soft drop shadow
+    ctx.fillStyle = "rgba(25, 36, 15, 0.36)";
+    ctx.beginPath();
+    ctx.ellipse(h.x, h.y + 3, w * 0.36, w * 0.17, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(h.x, h.y - bob + lungeOffset);
+    if (h.facing < 0) ctx.scale(-1, 1);
+    ctx.drawImage(img, -w / 2, -hPx + 10, w, hPx);
+    if (h.hitFlash > 0.2) {
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = h.hitFlash * 0.55;
+      ctx.drawImage(img, -w / 2, -hPx + 10, w, hPx);
+    }
+    ctx.restore();
+
+    if (h.hp < h.maxHp) {
+      this._drawHpBar(ctx, h.x, h.y - hPx - 6, 54, 7, clamp(h.hp / h.maxHp, 0, 1), "#ffd54a");
     }
   }
 
@@ -1272,7 +1860,6 @@ export class BastionEngine {
     const img = this.sprites[cfg.sprite];
     const isSelected = this.selectedPadId === pad.id;
 
-    // Subtle radiant gold aura ring for Lv. 2 / Lv. 3 upgrades
     if (st.level >= 2) {
       ctx.save();
       ctx.strokeStyle = st.level === 3 ? "rgba(255, 218, 74, 0.85)" : "rgba(255, 218, 74, 0.45)";
@@ -1289,7 +1876,6 @@ export class BastionEngine {
       ctx.beginPath();
       ctx.ellipse(pad.x, pad.y + 4, 68, 44, 0, 0, Math.PI * 2);
       ctx.stroke();
-      // Show attack range ring for Archer/Siege towers when selected
       if (cfg.range) {
         const r = cfg.range[st.level - 1];
         ctx.save();
@@ -1305,13 +1891,11 @@ export class BastionEngine {
       }
     }
 
-    // Soft elliptical drop shadow
     ctx.fillStyle = "rgba(35, 32, 18, 0.34)";
     ctx.beginPath();
     ctx.ellipse(pad.x, pad.y + 6, 62, 34, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw sculpted 2.5D structure sprite
     const pop = st.buildPop > 0 ? 1 + Math.sin(st.buildPop * Math.PI) * 0.14 : 1;
     const lvScale = 1 + (st.level - 1) * 0.055;
     const scale = cfg.drawScale * lvScale * pop;
@@ -1319,11 +1903,17 @@ export class BastionEngine {
       const w = img.width * scale;
       const h = img.height * scale;
       ctx.drawImage(img, pad.x - w / 2, pad.y - h + 22, w, h);
+      if (st.hitFlash > 0.25) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = st.hitFlash * 0.45;
+        ctx.drawImage(img, pad.x - w / 2, pad.y - h + 22, w, h);
+        ctx.restore();
+      }
 
-      // Subtle golden upgrade stars above Lv. 2 & Lv. 3 buildings
       if (st.level >= 2) {
         const sy = pad.y - h + 14;
-        ctx.font = `900 18px system-ui, sans-serif`;
+        ctx.font = "900 18px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.lineWidth = 3.5;
         ctx.strokeStyle = "rgba(30, 20, 6, 0.85)";
@@ -1338,7 +1928,6 @@ export class BastionEngine {
       this._drawHpBar(ctx, pad.x, pad.y - 110, 68, 7, st.hp / st.maxHp, "#3898ff");
     }
 
-    // Upgrade-ready badge: subtle pulsing green/gold up-arrow when the player can afford the next level
     if (this.canUpgradePad(pad)) {
       const imgH = img ? img.height * cfg.drawScale * lvScale : 150;
       const pulse = Math.sin(this.time * 4.2 + pad.x * 0.01);
@@ -1373,24 +1962,45 @@ export class BastionEngine {
   }
 
   _drawVein(ctx, v) {
-    const img = this.sprites.gem_vein;
+    const img = v.rich ? this.sprites.gem_vein_rich : this.sprites.gem_vein;
     if (!img) return;
-    const scale = 0.62;
+    const scale = v.rich ? 0.56 : 0.62;
     const w = img.width * scale;
     const h = img.height * scale;
-    const glow = 0.22 + 0.1 * Math.sin(this.time * 2.4 + v.x);
-    const g = ctx.createRadialGradient(v.x, v.y - 30, 6, v.x, v.y - 30, 70);
-    g.addColorStop(0, "rgba(190, 110, 255, " + glow.toFixed(3) + ")");
-    g.addColorStop(1, "rgba(190, 110, 255, 0)");
+    const glow = (v.rich ? 0.30 : 0.22) + 0.12 * Math.sin(this.time * 2.8 + v.x);
+    const g = ctx.createRadialGradient(v.x, v.y - 34, 8, v.x, v.y - 34, v.rich ? 82 : 70);
+    if (v.rich) {
+      g.addColorStop(0, "rgba(255, 190, 60, " + glow.toFixed(3) + ")");
+      g.addColorStop(0.55, "rgba(255, 80, 95, " + (glow * 0.55).toFixed(3) + ")");
+      g.addColorStop(1, "rgba(255, 190, 60, 0)");
+    } else {
+      g.addColorStop(0, "rgba(190, 110, 255, " + glow.toFixed(3) + ")");
+      g.addColorStop(1, "rgba(190, 110, 255, 0)");
+    }
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(v.x, v.y - 30, 70, 0, Math.PI * 2);
+    ctx.arc(v.x, v.y - 34, v.rich ? 82 : 70, 0, Math.PI * 2);
     ctx.fill();
+
     ctx.fillStyle = "rgba(30, 46, 18, 0.30)";
     ctx.beginPath();
     ctx.ellipse(v.x, v.y + 4, w * 0.42, w * 0.18, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.drawImage(img, v.x - w / 2, v.y - h + 12, w, h);
+
+    // Subtle tiny golden "3×" glint above contested rich midfield veins
+    if (v.rich) {
+      const by = v.y - h - 2 + Math.sin(this.time * 3 + v.x) * 2.5;
+      ctx.save();
+      ctx.font = '900 17px "Fredoka", system-ui, sans-serif';
+      ctx.textAlign = "center";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "rgba(42, 16, 4, 0.9)";
+      ctx.strokeText("3×", v.x, by);
+      ctx.fillStyle = "#ffe066";
+      ctx.fillText("3×", v.x, by);
+      ctx.restore();
+    }
   }
 
   _drawPeon(ctx, p) {
@@ -1401,33 +2011,44 @@ export class BastionEngine {
     const h = img.height * scale;
     const mining = p.state === "mining";
     const bob = mining ? Math.abs(Math.sin(p.walkPhase)) * 4 : Math.abs(Math.sin(p.walkPhase)) * 3.5;
+
     ctx.fillStyle = "rgba(25, 36, 15, 0.34)";
     ctx.beginPath();
     ctx.ellipse(p.x, p.y + 2, w * 0.34, w * 0.16, 0, 0, Math.PI * 2);
     ctx.fill();
+
     ctx.save();
     ctx.translate(p.x, p.y - bob);
     if (p.facing < 0) ctx.scale(-1, 1);
     if (mining) ctx.rotate(Math.sin(p.walkPhase) * 0.16);
     ctx.drawImage(img, -w / 2, -h + 6, w, h);
     ctx.restore();
+
     if (p.carrying) {
       const gy = p.y - h - bob - 4;
       ctx.save();
       ctx.translate(p.x, gy);
-      ctx.shadowColor = "rgba(200, 120, 255, 0.9)";
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = "#b45cff";
-      ctx.strokeStyle = "#f0d6ff";
-      ctx.lineWidth = 1.6;
+      ctx.fillStyle = p.carryingRich ? "#ffae2b" : "#b45cff";
+      ctx.strokeStyle = p.carryingRich ? "#fff2a8" : "#f0d6ff";
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(0, -9);
-      ctx.lineTo(6, -2);
+      ctx.lineTo(6.5, -2);
       ctx.lineTo(0, 8);
-      ctx.lineTo(-6, -2);
+      ctx.lineTo(-6.5, -2);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
+    } else if (p.alertT > 0) {
+      ctx.save();
+      ctx.font = "900 22px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#3a0b04";
+      ctx.strokeText("!", p.x, p.y - h - 10);
+      ctx.fillStyle = "#ffe055";
+      ctx.fillText("!", p.x, p.y - h - 10);
       ctx.restore();
     }
   }
@@ -1438,7 +2059,6 @@ export class BastionEngine {
     const w = img.width * prop.scale;
     const h = img.height * prop.scale;
 
-    // Ground shadow
     ctx.fillStyle = "rgba(30, 46, 18, 0.28)";
     ctx.beginPath();
     ctx.ellipse(prop.x, prop.y + 4, w * 0.36, w * 0.17, 0, 0, Math.PI * 2);
@@ -1447,7 +2067,6 @@ export class BastionEngine {
     ctx.save();
     ctx.translate(prop.x, prop.y);
     if (prop.flip) ctx.scale(-1, 1);
-    // Gentle breeze sway on orc banners
     if (prop.kind === "orc_banner") {
       ctx.rotate(Math.sin(this.time * 2.5 + prop.x) * 0.03);
     }
@@ -1465,7 +2084,15 @@ export class BastionEngine {
     const w = img.width * cfg.drawScale;
     const h = img.height * cfg.drawScale;
 
-    // Soft elliptical drop shadow
+    // War-Cry golden buff glint under buffed human units
+    if (u.buffT > 0) {
+      ctx.strokeStyle = "rgba(255, 224, 92, 0.85)";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(u.x, u.y + 2, w * 0.42, w * 0.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     ctx.fillStyle = "rgba(25, 36, 15, 0.36)";
     ctx.beginPath();
     ctx.ellipse(u.x, u.y + 2, w * 0.34, w * 0.16, 0, 0, Math.PI * 2);
@@ -1473,13 +2100,28 @@ export class BastionEngine {
 
     ctx.save();
     ctx.translate(u.x, u.y - bob + lungeOffset);
-    // Subtle flip so units face their target naturally
     if (u.team === "human" && u.facing < 0) ctx.scale(-1, 1);
     if (u.team === "orc" && u.facing > 0) ctx.scale(-1, 1);
     ctx.drawImage(img, -w / 2, -h + 8, w, h);
+
+    // Crisp lightweight white hit-flash
+    if (u.hitFlash > 0.22) {
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = u.hitFlash * 0.6;
+      ctx.drawImage(img, -w / 2, -h + 8, w, h);
+    }
     ctx.restore();
 
-    // Sleek tiny HP bar ONLY on damaged units or bosses
+    // Stun stars indicator
+    if (u.stunT > 0) {
+      ctx.save();
+      ctx.fillStyle = "#ffe666";
+      ctx.font = "900 15px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("✦", u.x + Math.sin(this.time * 12) * 10, u.y - h - 10);
+      ctx.restore();
+    }
+
     if (u.hp < u.maxHp || u.isBoss) {
       const bw = u.isBoss ? 64 : 36;
       const bh = u.isBoss ? 7 : 5.5;
@@ -1494,7 +2136,6 @@ export class BastionEngine {
     ctx.beginPath();
     ctx.roundRect(x - 1.5, y - 1.5, w + 3, h + 3, h);
     ctx.fill();
-
     if (ratio > 0) {
       ctx.fillStyle = color;
       ctx.beginPath();
@@ -1514,10 +2155,9 @@ export class BastionEngine {
       const ang = Math.atan2(y - py, x - px);
 
       if (p.kind === "boulder") {
-        // Flaming siege boulder with golden spark trail
         ctx.save();
-        ctx.strokeStyle = "rgba(255, 160, 48, 0.65)";
-        ctx.lineWidth = 8;
+        ctx.strokeStyle = "rgba(255, 160, 48, 0.72)";
+        ctx.lineWidth = 8.5;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(px, py);
@@ -1533,17 +2173,16 @@ export class BastionEngine {
         ctx.stroke();
         ctx.restore();
       } else {
-        // Crisp glowing golden-white arrow streak
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(ang);
-        ctx.strokeStyle = "rgba(255, 232, 130, 0.65)";
-        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = p.flaming ? "rgba(255, 130, 30, 0.85)" : "rgba(255, 232, 130, 0.65)";
+        ctx.lineWidth = p.flaming ? 4.5 : 3.5;
         ctx.beginPath();
         ctx.moveTo(-18, 0);
         ctx.lineTo(6, 0);
         ctx.stroke();
-        ctx.fillStyle = "#fff9d6";
+        ctx.fillStyle = p.flaming ? "#ffe675" : "#fff9d6";
         ctx.beginPath();
         ctx.moveTo(9, 0);
         ctx.lineTo(1, -3.5);
@@ -1581,7 +2220,7 @@ export class BastionEngine {
     }
   }
 
-  // --- Touch & Mouse Input (1-finger pan, 2-finger pinch zoom, tap selection) ---
+  // --- Touch & Mouse Input ---
   _initInput() {
     const c = this.canvas;
     c.addEventListener("pointerdown", (e) => {
@@ -1692,7 +2331,7 @@ export class BastionEngine {
     // 2b. Tap on the central Keep -> Keep sheet (HP + Train Peon)
     const keepImg = this.sprites.keep;
     const keepTop = WORLD.keepY - (keepImg ? keepImg.height * 0.86 : 200) + 26;
-    if (Math.abs(w.x - WORLD.keepX) < 80 && w.y > keepTop && w.y < WORLD.keepY + 30 && !(this.buildCardType)) {
+    if (Math.abs(w.x - WORLD.keepX) < 80 && w.y > keepTop && w.y < WORLD.keepY + 30 && !this.buildCardType) {
       this.buildCardType = null;
       this.selectedPadId = null;
       this.keepSelected = true;
@@ -1700,7 +2339,6 @@ export class BastionEngine {
       this._notifyHUD();
       return;
     }
-    this.keepSelected = false;
 
     // 3. Check tap on any build pad or structure
     let hitPad = null;
@@ -1714,7 +2352,7 @@ export class BastionEngine {
     }
 
     if (hitPad) {
-      // If a bottom build card is active and pad is empty & eligible, build directly!
+      this.keepSelected = false;
       if (this.buildCardType && !hitPad.structure && STRUCTURES[this.buildCardType].padTypes.includes(hitPad.type)) {
         this.buildOnPad(hitPad.id, this.buildCardType);
         return;
@@ -1726,11 +2364,28 @@ export class BastionEngine {
       return;
     }
 
-    // 4. Tapped open ground -> dismiss selection cleanly
+    // 3b. Tap on a Rich Midfield Gem Vein -> rally a peon there!
+    if (!this.buildCardType) {
+      const hitVein = this.veins.find((v) => v.rich && dist(w.x, w.y, v.x, v.y - 26) < 66);
+      if (hitVein) {
+        this.selectedPadId = null;
+        this.keepSelected = false;
+        this.cb.onSelectionChange?.(null);
+        this.rallyPeonToVein(hitVein);
+        this._notifyHUD();
+        return;
+      }
+    }
+
+    // 4. Tapped open ground: dismiss active sheet/card, OR command Paladin Hero Commander to move/charge there!
+    const hadOverlay = Boolean(this.buildCardType || this.selectedPadId || this.keepSelected);
     this.buildCardType = null;
     this.selectedPadId = null;
     this.keepSelected = false;
     this.cb.onSelectionChange?.(null);
+    if (!hadOverlay) {
+      this.commandHeroMove(w.x, w.y);
+    }
     this._notifyHUD();
   }
 
@@ -1740,6 +2395,7 @@ export class BastionEngine {
     } else {
       this.buildCardType = typeId;
       this.selectedPadId = null;
+      this.keepSelected = false;
       this.fireAimMode = false;
       this.cb.onSelectionChange?.(null);
     }
@@ -1747,13 +2403,13 @@ export class BastionEngine {
   }
 
   getWaveProgress() {
-    // Returns 0..1 fraction of human advantage for the red-vs-blue top bar
     if (!this.waveActive || this.waveTotalOrcs === 0) return 0.55;
     const ratio = this.waveKilledOrcs / this.waveTotalOrcs;
     return clamp(0.28 + ratio * 0.62, 0.15, 0.92);
   }
 
   _notifyHUD() {
+    const earlyBonus = this.getEarlyWaveBonus();
     this.cb.onHudUpdate?.({
       gold: this.gold,
       gems: this.gems,
@@ -1762,9 +2418,11 @@ export class BastionEngine {
       keepMaxHp: this.keepMaxHp,
       progress: this.getWaveProgress(),
       fireCooldown: this.fireCooldown,
-      fireMaxCooldown: FIRE_VOLLEY.cooldown,
+      fireMaxCooldown: this.getFireVolleyCooldown(),
       fireAimMode: this.fireAimMode,
       buildCardType: this.buildCardType,
+      canCallEarly: earlyBonus > 0,
+      earlyBonus,
     });
   }
 }

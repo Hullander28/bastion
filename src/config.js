@@ -1,4 +1,4 @@
-// Bastion — Game Configuration, Expanded Valley Map, Structures & Waves
+// Bastion — Game Configuration, Expanded Valley Map, Hero, Perks, Structures & Counter-Waves
 
 export const WORLD = {
   width: 1800,
@@ -23,28 +23,65 @@ export const INITIAL_STATE = {
 };
 
 // Seconds of prep time before Wave 1 (castle-only start) and between later waves
-export const PREP = { firstWave: 8, betweenWaves: 5 };
+export const PREP = { firstWave: 8, betweenWaves: 6.5 };
 
 // The central Keep's own light defensive arrows (protects a lone castle while building)
 export const KEEP_DEFENSE = { range: 440, damage: 22, fireRate: 1.05 };
 
-// Peon gem-mining economy: peons walk from the Keep to a gem vein, mine, and carry gems home for coins
-export const PEONS = { start: 3, max: 6, cost: 75, reward: 15, mineTime: 2.5, speed: 64 };
+// Controllable Paladin Hero Commander
+export const HERO = {
+  name: "Paladin King",
+  sprite: "unit_hero",
+  hp: 520,
+  damage: 46,
+  attackRate: 0.88,
+  range: 64,
+  speed: 128,
+  radius: 28,
+  cleaveRadius: 96,
+  cleaveMax: 3,
+  regenPerSec: 18,
+  outOfCombatDelay: 3.5,
+  warCryCooldown: 10,
+  warCryRadius: 215,
+  warCryDuration: 4.0,
+  respawnTime: 12,
+  drawScale: 0.62,
+};
 
-// 3 glowing gem veins near the flanks (and south) of the castle courtyard, clear of build pads
+// Peon gem-mining economy: safe starter veins (+15g) & contested rich midfield veins (+45g)
+export const PEONS = { start: 3, max: 6, cost: 75, reward: 15, mineTime: 2.5, speed: 66 };
+
 export const GEM_VEINS = [
-  { id: "g1", x: 455, y: 1880 },
-  { id: "g2", x: 1345, y: 1880 },
-  { id: "g3", x: 900, y: 2215 },
+  // 3 safe starter veins around the castle courtyard
+  { id: "g1", x: 455, y: 1880, rich: false, reward: 15 },
+  { id: "g2", x: 1345, y: 1880, rich: false, reward: 15 },
+  { id: "g3", x: 900, y: 2215, rich: false, reward: 15 },
+  // 2 contested Rich Midfield Gem Veins (3x coins — push defenses forward to hold them!)
+  { id: "r1", x: 560, y: 1335, rich: true, reward: 45 },
+  { id: "r2", x: 1240, y: 1335, rich: true, reward: 45 },
 ];
 
 export const FIRE_VOLLEY = {
   cooldown: 14,
   radius: 195,
   arrowCount: 10,
-  damagePerArrow: 58,
-  splashRadius: 72,
+  damagePerArrow: 60,
+  splashRadius: 76,
 };
+
+// 9 Royal Decree between-wave roguelite upgrades (Pick 1 of 3 after every wave, stackable!)
+export const PERKS = [
+  { id: "flaming_arrows", icon: "🔥", name: "Flaming Arrows", desc: "Archer Towers & Archers ignite orcs for burn damage over 3s." },
+  { id: "explosive_siege", icon: "💥", name: "Explosive Siege", desc: "Siege boulders gain +45% splash radius, +25% damage & shockwave." },
+  { id: "knight_stun", icon: "⚡", name: "Knight Charge Stun", desc: "Heavy Knights & Hero stun enemies for 0.9s with knockback." },
+  { id: "double_haul", icon: "💎", name: "Double Peon Haul", desc: "Peons carry +100% coins per gem haul (up to +90g on rich veins!)." },
+  { id: "spiked_bastions", icon: "🛡️", name: "Spiked Bastions", desc: "Bastion Walls & Keep reflect 35% of melee damage back at attackers." },
+  { id: "heroic_cleave", icon: "⚔️", name: "Heroic Cleave", desc: "Paladin Hero gains +45% cleave damage, +25% max HP & wider arc." },
+  { id: "rapid_volley", icon: "☄️", name: "Rapid Volley", desc: "Fire Volley cooldown -35% and launches +3 extra flaming meteors." },
+  { id: "war_spoils", icon: "🪙", name: "War Spoils", desc: "All orc kills drop +35% bonus gold coins." },
+  { id: "royal_restoration", icon: "🏰", name: "Royal Restoration", desc: "Heal Keep +300 HP (+200 max HP) & repair all structures 50%." },
+];
 
 export const STRUCTURES = {
   barracks: {
@@ -111,7 +148,7 @@ export const STRUCTURES = {
     damage: [68, 98, 138],
     splash: [88, 105, 125],
     fireRate: [2.7, 2.3, 1.9],
-    desc: "Lobs fiery boulders that crush grouped Orcs.",
+    desc: "Lobs fiery boulders that crush shielded & grouped Orcs.",
     padTypes: ["tactical", "citadel", "wall"],
     drawScale: 0.66,
   },
@@ -166,16 +203,17 @@ export const UNITS = {
     team: "human",
     name: "Heavy Knight",
     sprite: "unit_knight",
-    hp: 260,
-    damage: 34,
+    hp: 265,
+    damage: 36,
     attackRate: 1.05,
     range: 48,
     speed: 68,
     radius: 24,
     drawScale: 0.60,
-    cleave: 44,
+    cleave: 48,
+    heavy: true,
   },
-  // Orc enemies
+  // Orc enemies (distinct tactical counter roles!)
   orc_grunt: {
     id: "orc_grunt",
     team: "orc",
@@ -189,6 +227,55 @@ export const UNITS = {
     radius: 21,
     gold: 16,
     drawScale: 0.58,
+  },
+  orc_raider: {
+    id: "orc_raider",
+    team: "orc",
+    name: "Orc Raider",
+    sprite: "unit_orc_raider",
+    hp: 84,
+    damage: 15,
+    attackRate: 0.72,
+    range: 38,
+    speed: 106,
+    radius: 18,
+    gold: 14,
+    drawScale: 0.56,
+    role: "raider",
+  },
+  orc_shield: {
+    id: "orc_shield",
+    team: "orc",
+    name: "Shield Brute",
+    sprite: "unit_orc_shield",
+    hp: 310,
+    damage: 24,
+    attackRate: 1.25,
+    range: 44,
+    speed: 46,
+    radius: 26,
+    gold: 36,
+    drawScale: 0.64,
+    role: "shield",
+    arrowResist: 0.55,
+  },
+  orc_shaman: {
+    id: "orc_shaman",
+    team: "orc",
+    name: "Orc Shaman",
+    sprite: "unit_orc_shaman",
+    hp: 145,
+    damage: 14,
+    attackRate: 1.35,
+    range: 160,
+    speed: 55,
+    radius: 20,
+    gold: 32,
+    drawScale: 0.58,
+    role: "shaman",
+    healCooldown: 4.5,
+    healRadius: 190,
+    healAmount: 65,
   },
   orc_brute: {
     id: "orc_brute",
@@ -209,29 +296,30 @@ export const UNITS = {
     team: "orc",
     name: "Orc Warboss",
     sprite: "unit_orc_warboss",
-    hp: 1150,
+    hp: 1180,
     damage: 62,
     attackRate: 1.35,
     range: 58,
     speed: 40,
     radius: 34,
-    gold: 160,
+    gold: 165,
     isBoss: true,
-    cleave: 68,
+    cleave: 70,
+    slamCooldown: 6.5,
+    slamWindup: 0.8,
+    slamRadius: 135,
+    slamDamage: 88,
     drawScale: 0.78,
   },
 };
 
-// 17 Build Pads spread generously across the expanded valley (Citadel courtyard + flanking ridges + choke-line walls).
-// The game starts with ONLY the central Keep — no pre-built structures.
+// 17 Build Pads spread generously across the expanded valley (Castle-only start)
 export const BUILD_PADS = [
-  // Inner Citadel courtyard (spread wide around the Keep)
   { id: "c1", x: 625, y: 1885, type: "citadel", starter: null },
   { id: "c2", x: 1175, y: 1885, type: "citadel", starter: null },
   { id: "c3", x: 745, y: 2040, type: "citadel", starter: null },
   { id: "c4", x: 1055, y: 2040, type: "citadel", starter: null },
 
-  // Forward valley tactical pads
   { id: "t1", x: 560, y: 1620, type: "tactical", starter: null },
   { id: "t2", x: 1240, y: 1620, type: "tactical", starter: null },
   { id: "t3", x: 420, y: 1430, type: "tactical", starter: null },
@@ -241,7 +329,6 @@ export const BUILD_PADS = [
   { id: "t7", x: 640, y: 1190, type: "tactical", starter: null },
   { id: "t8", x: 1160, y: 1190, type: "tactical", starter: null },
 
-  // Choke-line Defensive Wall pads (5 pads spanning the center & flanking passes)
   { id: "w1", x: 900, y: 1560, type: "wall", starter: null },
   { id: "w2", x: 720, y: 1400, type: "wall", starter: null },
   { id: "w3", x: 1080, y: 1400, type: "wall", starter: null },
@@ -249,26 +336,24 @@ export const BUILD_PADS = [
   { id: "w5", x: 1420, y: 1700, type: "wall", starter: null },
 ];
 
-// Orc approach spawn gates (center valley + upper west & east passes)
 export const SPAWN_LANES = [
   { id: "center", x: 900, y: 820, banners: [{ x: 820, y: 920 }, { x: 980, y: 920 }] },
   { id: "west",   x: 470, y: 740, banners: [{ x: 400, y: 820 }] },
   { id: "east",   x: 1330, y: 740, banners: [{ x: 1400, y: 820 }] },
 ];
 
-// Gentle early waves so a castle-only start is fair; escalating afterwards.
-// 10 handcrafted escalating waves (Wave 5: Warboss Grimjaw, Wave 10: Grand Warboss Ironfang)
+// 10 handcrafted escalating counter-waves (Raiders, Shield Brutes, Shamans, Warbosses)
 export const WAVES = [
-  { wave: 1,  reward: 85,  groups: [{ type: "orc_grunt", count: 4, interval: 2.0, lane: "center" }] },
-  { wave: 2,  reward: 105, groups: [{ type: "orc_grunt", count: 6, interval: 1.5, lane: "center" }] },
-  { wave: 3,  reward: 125, groups: [{ type: "orc_grunt", count: 8, interval: 1.0, lane: "center" }, { type: "orc_brute", count: 2, interval: 2.2, lane: "center", delay: 3 }] },
-  { wave: 4,  reward: 150, groups: [{ type: "orc_grunt", count: 6, interval: 0.95, lane: "west" }, { type: "orc_grunt", count: 6, interval: 0.95, lane: "east" }, { type: "orc_brute", count: 3, interval: 1.9, lane: "center", delay: 2 }] },
-  { wave: 5,  reward: 240, bossName: "Warboss Grimjaw", groups: [{ type: "orc_grunt", count: 9, interval: 0.85, lane: "center" }, { type: "orc_brute", count: 2, interval: 2.0, lane: "center", delay: 2 }, { type: "orc_warboss", count: 1, interval: 1, lane: "center", delay: 3.5 }] },
-  { wave: 6,  reward: 185, groups: [{ type: "orc_grunt", count: 10, interval: 0.8, lane: "west" }, { type: "orc_brute", count: 4, interval: 1.7, lane: "east", delay: 1.5 }] },
-  { wave: 7,  reward: 210, groups: [{ type: "orc_grunt", count: 14, interval: 0.7, lane: "center" }, { type: "orc_brute", count: 5, interval: 1.5, lane: "west", delay: 2 }] },
-  { wave: 8,  reward: 245, groups: [{ type: "orc_grunt", count: 12, interval: 0.65, lane: "west" }, { type: "orc_grunt", count: 12, interval: 0.65, lane: "east" }, { type: "orc_brute", count: 6, interval: 1.4, lane: "center", delay: 2 }] },
-  { wave: 9,  reward: 280, groups: [{ type: "orc_brute", count: 8, interval: 1.25, lane: "center" }, { type: "orc_grunt", count: 14, interval: 0.6, lane: "west", delay: 1.5 }, { type: "orc_grunt", count: 14, interval: 0.6, lane: "east", delay: 1.5 }] },
-  { wave: 10, reward: 420, bossName: "Grand Warboss Ironfang", groups: [{ type: "orc_grunt", count: 14, interval: 0.6, lane: "center" }, { type: "orc_brute", count: 6, interval: 1.3, lane: "west", delay: 2 }, { type: "orc_warboss", count: 2, interval: 4.5, lane: "center", delay: 4 }] },
+  { wave: 1,  reward: 85,  groups: [{ type: "orc_grunt", count: 4, interval: 1.9, lane: "center" }, { type: "orc_raider", count: 1, interval: 1.5, lane: "west", delay: 2.2 }] },
+  { wave: 2,  reward: 105, groups: [{ type: "orc_grunt", count: 5, interval: 1.4, lane: "center" }, { type: "orc_raider", count: 3, interval: 1.1, lane: "east", delay: 1.6 }] },
+  { wave: 3,  reward: 130, groups: [{ type: "orc_grunt", count: 5, interval: 1.1, lane: "center" }, { type: "orc_shield", count: 2, interval: 2.2, lane: "center", delay: 1.5 }, { type: "orc_raider", count: 2, interval: 1.0, lane: "west", delay: 2.8 }] },
+  { wave: 4,  reward: 155, groups: [{ type: "orc_grunt", count: 6, interval: 0.95, lane: "center" }, { type: "orc_shield", count: 2, interval: 2.0, lane: "west", delay: 1.4 }, { type: "orc_shaman", count: 2, interval: 2.4, lane: "center", delay: 2.6 }, { type: "orc_raider", count: 3, interval: 0.9, lane: "east", delay: 2.0 }] },
+  { wave: 5,  reward: 245, bossName: "Warboss Grimjaw", groups: [{ type: "orc_grunt", count: 6, interval: 0.85, lane: "center" }, { type: "orc_shield", count: 2, interval: 2.0, lane: "center", delay: 1.5 }, { type: "orc_shaman", count: 2, interval: 2.2, lane: "center", delay: 2.8 }, { type: "orc_raider", count: 3, interval: 0.9, lane: "west", delay: 2.0 }, { type: "orc_warboss", count: 1, interval: 1, lane: "center", delay: 3.4 }] },
+  { wave: 6,  reward: 190, groups: [{ type: "orc_raider", count: 6, interval: 0.75, lane: "west" }, { type: "orc_shield", count: 3, interval: 1.8, lane: "center", delay: 1.2 }, { type: "orc_brute", count: 3, interval: 1.7, lane: "east", delay: 1.5 }, { type: "orc_shaman", count: 2, interval: 2.2, lane: "center", delay: 2.5 }] },
+  { wave: 7,  reward: 215, groups: [{ type: "orc_grunt", count: 10, interval: 0.7, lane: "center" }, { type: "orc_shield", count: 4, interval: 1.6, lane: "west", delay: 1.5 }, { type: "orc_shaman", count: 3, interval: 2.0, lane: "east", delay: 2.2 }, { type: "orc_raider", count: 4, interval: 0.8, lane: "east", delay: 2.5 }] },
+  { wave: 8,  reward: 250, groups: [{ type: "orc_raider", count: 8, interval: 0.65, lane: "west" }, { type: "orc_grunt", count: 10, interval: 0.65, lane: "east" }, { type: "orc_shield", count: 4, interval: 1.5, lane: "center", delay: 1.5 }, { type: "orc_brute", count: 4, interval: 1.5, lane: "center", delay: 2.0 }, { type: "orc_shaman", count: 3, interval: 2.0, lane: "center", delay: 3.0 }] },
+  { wave: 9,  reward: 285, groups: [{ type: "orc_brute", count: 6, interval: 1.25, lane: "center" }, { type: "orc_shield", count: 5, interval: 1.35, lane: "west", delay: 1.2 }, { type: "orc_shaman", count: 4, interval: 1.8, lane: "center", delay: 2.4 }, { type: "orc_raider", count: 8, interval: 0.6, lane: "east", delay: 1.5 }] },
+  { wave: 10, reward: 430, bossName: "Grand Warboss Ironfang", groups: [{ type: "orc_grunt", count: 10, interval: 0.6, lane: "center" }, { type: "orc_shield", count: 4, interval: 1.4, lane: "west", delay: 1.5 }, { type: "orc_shaman", count: 3, interval: 2.0, lane: "east", delay: 2.6 }, { type: "orc_raider", count: 6, interval: 0.7, lane: "west", delay: 2.0 }, { type: "orc_warboss", count: 2, interval: 4.5, lane: "center", delay: 3.8 }] },
 ];
 
 export function getWaveConfig(waveNum) {
@@ -280,8 +365,10 @@ export function getWaveConfig(waveNum) {
     reward: 320 + extra * 55,
     bossName: isBoss ? `Warboss Tier ${Math.floor(waveNum / 5)}` : undefined,
     groups: [
-      { type: "orc_grunt", count: 14 + extra * 3, interval: Math.max(0.35, 0.62 - extra * 0.03), lane: "center" },
-      { type: "orc_brute", count: 6 + extra * 2, interval: Math.max(0.85, 1.3 - extra * 0.04), lane: extra % 2 === 0 ? "west" : "east", delay: 1.5 },
+      { type: "orc_grunt", count: 10 + extra * 2, interval: Math.max(0.35, 0.62 - extra * 0.03), lane: "center" },
+      { type: "orc_raider", count: 4 + extra, interval: 0.65, lane: "west", delay: 1.0 },
+      { type: "orc_shield", count: 3 + Math.floor(extra / 2), interval: 1.35, lane: "center", delay: 1.5 },
+      { type: "orc_shaman", count: 2 + Math.floor(extra / 3), interval: 2.0, lane: "east", delay: 2.2 },
       ...(isBoss ? [{ type: "orc_warboss", count: 1 + Math.floor(extra / 5), interval: 4.0, lane: "center", delay: 3.5 }] : []),
     ],
   };

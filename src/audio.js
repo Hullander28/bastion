@@ -115,5 +115,46 @@ export class SoundFX {
     if (!this._canPlay("volley", 300)) return;
     this.playNoise(0.45, 950, 0.16);
     this.playTone(240, 70, 0.38, "sawtooth", 0.1);
+    this.haptic(18);
+  }
+
+  warCry() {
+    if (!this._canPlay("warcry", 600)) return;
+    this.playTone(392, 523, 0.14, "triangle", 0.1);
+    setTimeout(() => this.playTone(523, 784, 0.22, "triangle", 0.11), 90);
+    this.haptic(14);
+  }
+
+  slam() {
+    if (!this._canPlay("slam", 250)) return;
+    this.playNoise(0.32, 340, 0.18);
+    this.playTone(110, 32, 0.32, "sine", 0.16);
+    this.haptic(22);
+  }
+
+  heal() {
+    if (!this._canPlay("heal", 350)) return;
+    this.playTone(520, 780, 0.18, "sine", 0.055);
+  }
+
+  perk() {
+    if (!this._canPlay("perk", 150)) return;
+    this.playTone(523, 659, 0.1, "triangle", 0.1);
+    setTimeout(() => this.playTone(659, 784, 0.1, "triangle", 0.1), 80);
+    setTimeout(() => this.playTone(784, 1046, 0.2, "triangle", 0.11), 160);
+    this.haptic(15);
+  }
+
+  block() {
+    if (!this._canPlay("block", 120)) return;
+    this.playTone(210, 140, 0.06, "square", 0.035);
+  }
+
+  haptic(ms = 12) {
+    try {
+      if (this.enabled && navigator.vibrate) navigator.vibrate(ms);
+    } catch {
+      // ignore on unsupported browsers
+    }
   }
 }

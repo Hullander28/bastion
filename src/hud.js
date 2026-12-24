@@ -1,7 +1,7 @@
 // Bastion — Clean Uncluttered Mobile HUD Controller
 
-import { STRUCTURES, PEONS } from "./config.js?v=20261223d";
-import { IAP_PRODUCTS } from "./monetization.js?v=20261223d";
+import { STRUCTURES, PEONS } from "./config.js?v=20261224b";
+import { IAP_PRODUCTS } from "./monetization.js?v=20261224b";
 
 export class HudController {
   constructor(engine, monetization, sfx) {
@@ -23,6 +23,7 @@ export class HudController {
     this.$fireCdText = document.getElementById("fire-cd-text");
 
     this.$padSheet = document.getElementById("pad-sheet");
+    this.$callWaveBtn = document.getElementById("call-wave-btn");
     this.$waveToast = document.getElementById("wave-toast");
     this.$waveToastText = document.getElementById("wave-toast-text");
     this.$btnDoubleGold = document.getElementById("btn-double-gold");
@@ -70,8 +71,15 @@ export class HudController {
       });
     });
 
+    if (this.$callWaveBtn) {
+      this.$callWaveBtn.addEventListener("click", () => {
+        this.sfx?.unlock?.();
+        this.engine.callWaveEarly();
+      });
+    }
+
     this.$modalOverlay.addEventListener("click", (e) => {
-      if (e.target === this.$modalOverlay) this.closeModal();
+      if (e.target === this.$modalOverlay && !this.engine.pendingDecree) this.closeModal();
     });
   }
 
@@ -89,6 +97,16 @@ export class HudController {
       const cfg = STRUCTURES[card.dataset.type];
       card.classList.toggle("selected", state.buildCardType === card.dataset.type);
       card.classList.toggle("locked", state.gold < cfg.cost);
+    }
+
+    // Call Wave Early pill (shown ONLY between waves during prep timer)
+    if (this.$callWaveBtn) {
+      if (state.canCallEarly && state.earlyBonus > 0) {
+        this.$callWaveBtn.textContent = `⚔️ CALL WAVE (+${state.earlyBonus}g)`;
+        this.$callWaveBtn.classList.remove("hidden");
+      } else {
+        this.$callWaveBtn.classList.add("hidden");
+      }
     }
 
     // Fire Volley button cooldown ring
@@ -153,7 +171,7 @@ export class HudController {
             .map(
               (s) => `
             <button class="sheet-build-opt" data-build="${s.id}" ${this.engine.gold < s.cost ? "disabled" : ""} type="button">
-              <img src="assets/${s.cardSprite}.png?v=20261223d" alt="${s.name}" />
+              <img src="assets/${s.cardSprite}.png?v=20261224b" alt="${s.name}" />
               <span class="opt-name">${s.name}</span>
               <span class="opt-cost">${s.cost}g</span>
             </button>
@@ -224,14 +242,62 @@ export class HudController {
     this.$padSheet.querySelector("#btn-sell").onclick = () => this.engine.sellPad(pad.id);
   }
 
-  showWaveClear(waveNum, reward) {
+  showWaveClear(waveNum, reward, choices = []) {
     this._lastWaveReward = reward;
-    this.$waveToastText.textContent = `Wave ${waveNum} Cleared! +${reward} Gold`;
-    this.$waveToast.classList.remove("hidden");
-    clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => {
-      this.$waveToast.classList.add("hidden");
-    }, 3900);
+    this.$waveToast.classList.add("hidden");
+    if (!choices || choices.length === 0) return;
+
+    this.$modalOverlay.classList.remove("hidden");
+    this.$modalCard.innerHTML = `
+      <div class="modal-title">
+        <span>Royal Decree — Wave ${waveNum} Clear!</span>
+      </div>
+      <div class="decree-sub">+${reward} Gold earned • Choose 1 of 3 battle upgrades:</div>
+      <div class="decree-grid">
+        ${choices
+          .map((p) => {
+            const owned = this.engine.perkCount(p.id);
+            return `
+              <button class="decree-card" data-perk="${p.id}" type="button">
+                <div class="decree-icon">${p.icon}</div>
+                <div class="decree-body">
+                  <div class="decree-name">${p.name} ${owned > 0 ? `<span class="decree-stack">×${owned + 1}</span>` : ""}</div>
+                  <div class="decree-desc">${p.desc}</div>
+                </div>
+              </button>
+            `;
+          })
+          .join("")}
+      </div>
+      <div class="decree-ad-row">
+        <button id="btn-decree-double" class="toast-ad-btn" type="button">2× Wave Gold (+${reward}g Ad)</button>
+      </div>
+    `;
+
+    for (const btn of this.$modalCard.querySelectorAll("[data-perk]")) {
+      btn.onclick = () => {
+        this.engine.applyPerk(btn.dataset.perk);
+        this.$modalOverlay.classList.add("hidden");
+      };
+    }
+
+    const adBtn = this.$modalCard.querySelector("#btn-decree-double");
+    if (adBtn) {
+      adBtn.onclick = async () => {
+        const bonus = this._lastWaveReward;
+        this._lastWaveReward = 0;
+        adBtn.disabled = true;
+        adBtn.textContent = "Claimed!";
+        await this._runRewardedAd("DOUBLE_WAVE_GOLD", () => {
+          this.engine.gold += bonus;
+          this.engine._notifyHUD();
+        });
+        // Keep Royal Decree modal open so player still picks their upgrade
+        this.showWaveClear(waveNum, reward, choices);
+        const again = this.$modalCard.querySelector("#btn-decree-double");
+        if (again) again.style.display = "none";
+      };
+    }
   }
 
   openPauseModal() {

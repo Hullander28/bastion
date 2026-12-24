@@ -1,7 +1,7 @@
-// Bastion service worker — PWA offline shell (v20261224a)
+// Bastion service worker — PWA offline shell (v20261224b)
 // HTML / JS / CSS / navigations: NETWORK-FIRST (fresh code after every update, cache only as offline fallback).
 // Static images / audio / fonts / video: STALE-WHILE-REVALIDATE (fast from cache, refreshed in the background).
-const CACHE = 'bastion-v20261224a';
+const CACHE = 'bastion-v20261224b';
 const PREFIX = 'bastion-';
 const CORE = [
   "./",
