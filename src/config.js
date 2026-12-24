@@ -58,8 +58,8 @@ export const GEM_VEINS = [
   { id: "g2", x: 1345, y: 1880, rich: false, reward: 15 },
   { id: "g3", x: 900, y: 2215, rich: false, reward: 15 },
   // 2 contested Rich Midfield Gem Veins (3x coins — push defenses forward to hold them!)
-  { id: "r1", x: 560, y: 1335, rich: true, reward: 45 },
-  { id: "r2", x: 1240, y: 1335, rich: true, reward: 45 },
+  { id: "r1", x: 675, y: 1205, rich: true, reward: 45 },
+  { id: "r2", x: 1125, y: 1205, rich: true, reward: 45 },
 ];
 
 export const FIRE_VOLLEY = {
